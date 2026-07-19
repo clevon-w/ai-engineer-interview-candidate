@@ -1,0 +1,28 @@
+.DS_Store
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# JavaScript
+node_modules/
+coverage/
+
+# Local vector database state and generated output
+qdrant_storage/
+data/qdrant/
+eval_results/
+*.log
+
+# Editors
+.idea/
+.vscode/
+
