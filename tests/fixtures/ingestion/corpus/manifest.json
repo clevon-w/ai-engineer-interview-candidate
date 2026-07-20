@@ -1,0 +1,44 @@
+{
+  "documents": [
+    {
+      "id": "home-guide",
+      "title": "OrbitMesh Home Quick Start",
+      "path": "home.md",
+      "format": "markdown",
+      "version": "1.0",
+      "effective_date": "2026-01-01"
+    },
+    {
+      "id": "pro-guide",
+      "title": "OrbitMesh Pro Series Quick Start",
+      "path": "pro.md",
+      "format": "markdown",
+      "version": "1.0",
+      "effective_date": "2026-01-02"
+    },
+    {
+      "id": "policy",
+      "title": "OrbitMesh Warranty and Safety Policy",
+      "path": "policy.md",
+      "format": "markdown",
+      "version": "1.0",
+      "effective_date": "2026-01-03"
+    },
+    {
+      "id": "release-archive",
+      "title": "OrbitMesh Firmware Archive",
+      "path": "archive.md",
+      "format": "markdown",
+      "version": "0.9",
+      "effective_date": "2025-01-01"
+    },
+    {
+      "id": "release-current",
+      "title": "OrbitMesh Firmware Release Notes",
+      "path": "current.md",
+      "format": "markdown",
+      "version": "2.0",
+      "effective_date": "2026-02-01"
+    }
+  ]
+}
