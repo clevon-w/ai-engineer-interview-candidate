@@ -38,7 +38,7 @@ def build_wheel(
     package_root = source_root / "orbitmesh"
 
     contents: dict[str, bytes] = {}
-    for source_path in sorted(package_root.glob("*.py")):
+    for source_path in sorted(package_root.rglob("*.py")):
         archive_path = source_path.relative_to(source_root).as_posix()
         contents[archive_path] = source_path.read_bytes()
     contents[f"{DIST_INFO}/METADATA"] = _metadata()
