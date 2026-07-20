@@ -1,7 +1,7 @@
 ---
 id: APP-002
 title: Interactive CLI
-status: ready
+status: merged
 base_sha: b4b95b59bd10281a2e8d03ae2f41e09f096aac68
 requirements:
   - R-02
