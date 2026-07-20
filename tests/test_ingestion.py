@@ -182,6 +182,17 @@ class ParsingAndChunkingTests(unittest.TestCase):
         ):
             self.assertIn(expected, body)
 
+    def test_longer_fence_is_not_closed_by_a_shorter_marker(self) -> None:
+        text = "# Doc\n````\n```\n# still code\n`````"
+        sections = parse_markdown(text, "Root")
+        self.assertEqual(
+            [section.heading_path for section in sections], [("Doc",)]
+        )
+        self.assertIn(
+            "````\n```\n# still code\n`````",
+            "\n\n".join(block for section in sections for block in section.blocks),
+        )
+
     def test_chunks_are_nonempty_contextual_deterministic_and_stable(self) -> None:
         first = chunk_source(self.source, self.metadata, self.sections)
         second = chunk_source(self.source, self.metadata, self.sections)
@@ -233,6 +244,33 @@ class ParsingAndChunkingTests(unittest.TestCase):
         containing = [chunk for chunk in table_chunks if "| Name | Value |" in chunk.text]
         self.assertEqual(len(containing), 1)
         self.assertIn("| row-119 | value-119 |", containing[0].text)
+
+    def test_pipe_less_markdown_table_remains_one_intact_chunk(self) -> None:
+        rows = "\n".join(f"row-{index} | value-{index}" for index in range(120))
+        table = f"Name | Value\n---|---\n{rows}"
+        chunks = chunk_source(
+            self.source,
+            self.metadata,
+            parse_markdown(f"# Pipe-less table\n\n{table}\n", self.source.title),
+        )
+        containing = [chunk for chunk in chunks if "Name | Value" in chunk.text]
+        self.assertEqual(len(containing), 1)
+        self.assertIn(table, containing[0].text)
+
+    def test_trailing_warning_stays_with_preceding_instruction(self) -> None:
+        instruction = "Perform the associated instruction. " + "Detail sentence. " * 82
+        warning = "> **Warning:** Do not continue until that instruction is complete."
+        text = (
+            f"# Trailing warning\n\n{instruction}\n\n{warning}\n\n"
+            "This is an unrelated later block."
+        )
+        chunks = chunk_source(
+            self.source,
+            self.metadata,
+            parse_markdown(text, self.source.title),
+        )
+        warning_chunk = next(chunk for chunk in chunks if "Warning" in chunk.text)
+        self.assertIn("Perform the associated instruction", warning_chunk.text)
 
     def test_runtime_metadata_classifies_fixture_scopes_and_status(self) -> None:
         sources = {source.source_id: source for source in load_manifest(FIXTURE_CORPUS)}

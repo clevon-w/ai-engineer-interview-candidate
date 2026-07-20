@@ -17,8 +17,9 @@ from orbitmesh.ingestion.models import (
 SOFT_CHARACTER_BUDGET = 1500
 CHUNK_NAMESPACE = uuid.UUID("f6432b92-c8c4-5f87-89eb-43c103ee8c8d")
 WARNING = re.compile(r"(?i)\b(?:warning|caution|important|do not|never)\b")
+FORWARD_WARNING = re.compile(r"(?i)\b(?:next|below|follow(?:ing|s)|before)\b")
 LIST_ITEM = re.compile(r"(?m)^\s*(?:[-+*]|\d+[.)])\s+")
-TABLE_SEPARATOR = re.compile(r"^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*$")
+TABLE_SEPARATOR_CELL = re.compile(r"^:?-{3,}:?$")
 
 
 def chunk_source(
@@ -82,13 +83,26 @@ def _atomic_groups(blocks: tuple[str, ...]) -> tuple[str, ...]:
     index = 0
     while index < len(blocks):
         block = blocks[index]
-        if WARNING.search(block) and index + 1 < len(blocks):
+        if not WARNING.search(block):
+            groups.append(block)
+            index += 1
+            continue
+        has_next = index + 1 < len(blocks)
+        next_is_instruction = has_next and LIST_ITEM.search(blocks[index + 1])
+        previous_is_instruction = bool(groups and LIST_ITEM.search(groups[-1]))
+        prefer_next = has_next and (
+            not groups
+            or FORWARD_WARNING.search(block) is not None
+            or (next_is_instruction and not previous_is_instruction)
+        )
+        if prefer_next:
             groups.append(f"{block}\n\n{blocks[index + 1]}")
             index += 2
-        elif (
-            index + 1 == len(blocks) - 1
-            and WARNING.search(blocks[index + 1])
-        ):
+        elif groups:
+            previous = groups.pop()
+            groups.append(f"{previous}\n\n{block}")
+            index += 1
+        elif has_next:
             groups.append(f"{block}\n\n{blocks[index + 1]}")
             index += 2
         else:
@@ -99,8 +113,29 @@ def _atomic_groups(blocks: tuple[str, ...]) -> tuple[str, ...]:
 
 def _must_remain_whole(block: str) -> bool:
     lines = block.splitlines()
-    is_table = len(lines) > 1 and TABLE_SEPARATOR.match(lines[1]) is not None
+    is_table = len(lines) > 1 and _is_table_header(lines[0], lines[1])
     return is_table or LIST_ITEM.search(block) is not None or WARNING.search(block) is not None
+
+
+def _is_table_header(header: str, separator: str) -> bool:
+    if "|" not in header or "|" not in separator:
+        return False
+
+    def cells(line: str) -> list[str]:
+        content = line.strip()
+        if content.startswith("|"):
+            content = content[1:]
+        if content.endswith("|"):
+            content = content[:-1]
+        return [cell.strip() for cell in content.split("|")]
+
+    header_cells = cells(header)
+    separator_cells = cells(separator)
+    return (
+        len(header_cells) >= 2
+        and len(header_cells) == len(separator_cells)
+        and all(TABLE_SEPARATOR_CELL.fullmatch(cell) for cell in separator_cells)
+    )
 
 
 def _split_prose(block: str, budget: int) -> tuple[str, ...]:

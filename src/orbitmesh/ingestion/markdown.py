@@ -8,7 +8,7 @@ from orbitmesh.ingestion.models import MarkdownSection
 
 
 HEADING = re.compile(r"^\s{0,3}(#{1,6})\s+(.+?)\s*$")
-FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 
 
 def parse_markdown(text: str, root_heading: str = "Document") -> tuple[MarkdownSection, ...]:
@@ -28,7 +28,7 @@ def parse_markdown(text: str, root_heading: str = "Document") -> tuple[MarkdownS
         fence = FENCE.match(line)
         if open_fence is not None:
             content_lines.append(line)
-            if fence and fence.group(1)[0] == open_fence[0]:
+            if _closes_fence(line, open_fence):
                 open_fence = None
             continue
         if fence:
@@ -54,11 +54,13 @@ def _split_blocks(lines: list[str]) -> tuple[str, ...]:
     open_fence: str | None = None
     for line in lines:
         fence = FENCE.match(line)
-        if fence:
-            if open_fence is None:
-                open_fence = fence.group(1)
-            elif fence.group(1)[0] == open_fence[0]:
+        if open_fence is not None:
+            if _closes_fence(line, open_fence):
                 open_fence = None
+            current.append(line)
+            continue
+        if fence:
+            open_fence = fence.group(1)
             current.append(line)
             continue
         if not line.strip() and open_fence is None:
@@ -70,3 +72,14 @@ def _split_blocks(lines: list[str]) -> tuple[str, ...]:
     if current:
         blocks.append("\n".join(current))
     return tuple(block for block in blocks if block.strip())
+
+
+def _closes_fence(line: str, opening_marker: str) -> bool:
+    """Apply Markdown's same-character, at-least-opening-length close rule."""
+    stripped = line.lstrip(" ")
+    if len(line) - len(stripped) > 3:
+        return False
+    marker = re.match(rf"{re.escape(opening_marker[0])}+", stripped)
+    if marker is None or len(marker.group(0)) < len(opening_marker):
+        return False
+    return stripped[len(marker.group(0)) :].strip() == ""
