@@ -55,9 +55,18 @@ renumbering. The traceability matrix and phase status are at the bottom.
 | H-03 | No secrets readable, printable, or committable | harness design |
 
 ## Phase status
-Phase 1 — application transport. `APP-001` is merged on `main`; the repository
-now has an installable, deterministic JSONL transport ready for later retrieval
-and conversation packets.
+Phase 1 — application transport. `APP-001` and `APP-002` are merged on `main`;
+the repository now has installable deterministic JSONL and interactive terminal
+transports sharing one application handler. Retrieval and real conversation
+behavior remain deferred.
+
+## APP-002 integration evidence
+
+- Reviewed implementation: `a6c288e2eefb26fad943d95c20cb4cb25be346aa`.
+- Exact-SHA integration merge: `6237d692e6fd2ffda0abb8b119666405cfff98c7`.
+- Independent approval: `docs/reviews/APP-002.md`.
+- Post-merge verification: `make test` (12/12), interactive and JSONL pipe
+  smokes, `python3 scripts/check_contract.py` (20/20), and protected checksums.
 
 ## Traceability
 Each requirement maps to the packet that delivers it and, once merged, to the
@@ -68,7 +77,7 @@ implementation and ≥1 test/eval artifact. "—" = not yet built.
 | Req | Packet | Implementation artifact(s) | Test / eval artifact(s) | Status |
 |---|---|---|---|---|
 | R-01 | P2 | — | — | pending |
-| R-02 | APP-001, P4 | `src/orbitmesh/transport.py` | `tests/test_jsonl_transport.py` | partial |
+| R-02 | APP-001, APP-002, P4 | `src/orbitmesh/chat.py`, `src/orbitmesh/transport.py` | `tests/test_interactive_cli.py`, `tests/test_jsonl_transport.py` | partial |
 | R-03 | P4 | — | — | pending |
 | R-04 | P3 | — | — | pending |
 | R-05 | P4 | — | — | pending |
@@ -83,11 +92,11 @@ implementation and ≥1 test/eval artifact. "—" = not yet built.
 | R-14 | P5 | — | — | pending |
 | R-15 | P5 | — | — | pending |
 | R-16 | P4, P5 | — | — | pending |
-| R-17 | APP-001 | `Makefile`, `pyproject.toml` | `tests/test_jsonl_transport.py` | partial |
-| R-18 | APP-001 | `scripts/chat.sh` | `scripts/check_contract.py` | partial |
-| R-19 | APP-001 | `src/orbitmesh/cli.py`, `src/orbitmesh/transport.py` | `tests/test_jsonl_transport.py`, `scripts/check_contract.py` | done |
+| R-17 | APP-001, APP-002 | `Makefile`, `pyproject.toml` | `tests/test_interactive_cli.py`, `tests/test_jsonl_transport.py` | partial |
+| R-18 | APP-001, APP-002 | `scripts/chat.sh` | `tests/test_interactive_cli.py`, `scripts/check_contract.py` | partial |
+| R-19 | APP-001, APP-002 | `src/orbitmesh/chat.py`, `src/orbitmesh/cli.py`, `src/orbitmesh/transport.py` | `tests/test_interactive_cli.py`, `tests/test_jsonl_transport.py`, `scripts/check_contract.py` | done |
 | R-20 | P1 | — | — | pending |
-| R-21 | APP-001 | `scripts/chat.sh`, `src/orbitmesh/cli.py` | `scripts/check_contract.py` | done |
+| R-21 | APP-001, APP-002 | `scripts/chat.sh`, `src/orbitmesh/cli.py` | `tests/test_jsonl_transport.py`, `scripts/check_contract.py` | done |
 | R-22 | P6 | — | — | pending |
 | R-23 | P6 | — | — | pending |
 | R-24 | P7 | — | — | pending |
