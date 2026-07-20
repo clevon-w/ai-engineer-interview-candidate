@@ -1,0 +1,71 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 '/Users/clevonwong/Desktop/Clevon/ai-engineer-interview-candidate/.codex/hooks/protect_paths.py'",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 '/Users/clevonwong/Desktop/Clevon/ai-engineer-interview-candidate/.codex/hooks/bash_guard.py'",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash '/Users/clevonwong/Desktop/Clevon/ai-engineer-interview-candidate/.codex/hooks/lint_feedback.sh'",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cat \"$CLAUDE_PROJECT_DIR/docs/status.md\" 2>/dev/null; printf '[branch] '; git -C \"$CLAUDE_PROJECT_DIR\" branch --show-current",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash '/Users/clevonwong/Desktop/Clevon/ai-engineer-interview-candidate/.codex/hooks/verify_protected.sh'",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash '/Users/clevonwong/Desktop/Clevon/ai-engineer-interview-candidate/.codex/hooks/verify_protected.sh'",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}
