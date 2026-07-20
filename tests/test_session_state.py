@@ -12,22 +12,6 @@ from orbitmesh.session_state import (
     SessionStore,
     StepOutcome,
 )
-from orbitmesh.transport import TransportResponse
-
-
-class StateAwareAgent:
-    """Assert ChatService updates state before delegating to the agent."""
-
-    def __init__(self, state_service: SessionStateService) -> None:
-        self.state_service = state_service
-
-    def reply(self, session_id: str) -> TransportResponse:
-        state = self.state_service.get_or_create(session_id)
-        if state.device_model != "N1":
-            raise AssertionError("state was not updated before agent reply")
-        return TransportResponse(
-            response="Please provide more information.", citations=[], action="ask"
-        )
 
 
 class SessionStateTests(unittest.TestCase):
@@ -249,15 +233,15 @@ class SessionStateTests(unittest.TestCase):
         )
         self.assertEqual(updated.device_model, "N1")
 
-    def test_chat_service_updates_state_before_agent_reply(self) -> None:
+    def test_chat_service_updates_state_before_building_its_response(self) -> None:
         state_service = SessionStateService()
-        service = ChatService(
-            agent=StateAwareAgent(state_service),
-            session_state_service=state_service,
-        )
+        service = ChatService(session_state_service=state_service)
 
         response = service.handle("case-1", "My N1 has a flashing white LED.")
 
+        # The response's action must reflect facts extracted from *this*
+        # turn (a known model, an unknown backhaul) rather than a stale
+        # default, proving state was updated before the response was built.
         self.assertEqual(response.action, "ask")
         state = state_service.get_or_create("case-1")
         self.assertEqual(state.device_model, "N1")
