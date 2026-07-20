@@ -61,7 +61,7 @@ def _metadata() -> bytes:
         f"Name: {NAME}\n"
         f"Version: {VERSION}\n"
         "Summary: Corpus-grounded OrbitMesh support assistant\n"
-        "Requires-Python: >=3.12\n"
+        "Requires-Python: >=3.9\n"
         "\n"
     ).encode()
 
