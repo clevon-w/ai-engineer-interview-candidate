@@ -57,16 +57,17 @@ renumbering. The traceability matrix and phase status are at the bottom.
 ## Phase status
 Phase 1 — application transport. `APP-001` and `APP-002` are merged on `main`;
 the repository now has installable deterministic JSONL and interactive terminal
-transports sharing one application handler. `APP-003` (ingestion) is merged.
-`APP-004` (retrieval, R-04/R-06/R-09) and `P4` (conversation state, merged) were
-built in parallel; `APP-004` is under independent review in a separate session.
-`P4` is merged.
+transports sharing one application handler. `APP-003` (ingestion) and `APP-004`
+(retrieval, R-04/R-06/R-09) are merged. `P4` (conversation state) and `P5`
+(troubleshooting policy) are merged. `ChatService` currently decides `action`
+deterministically and returns claim-free placeholder text with `citations: []`;
+retrieval is implemented but not yet wired into the response path — that is
+`P6`.
 
-Packet numbering going forward (revised from the original placeholder plan to
-match the compressed milestone schedule): `P5` troubleshooting policy,
-`P6` LLM integration, `P7` guardrails, `P8` evaluation + CI, `P9` documentation
-+ release. Earlier rows referencing the original `P5`–`P8` guesses have been
-updated to these numbers.
+Packet numbering (revised from the original placeholder plan to match the
+compressed milestone schedule): `P5` troubleshooting policy (merged),
+`P6` LLM integration (retrieval wiring + response generation), `P7` guardrails,
+`P8` evaluation + CI, `P9` documentation + release.
 
 ## APP-002 integration evidence
 
@@ -87,23 +88,23 @@ implementation and ≥1 test/eval artifact. "—" = not yet built.
 | R-01 | P2 | — | — | pending |
 | R-02 | APP-001, APP-002, P4 | `src/orbitmesh/chat.py`, `src/orbitmesh/transport.py` | `tests/test_interactive_cli.py`, `tests/test_jsonl_transport.py` | partial |
 | R-03 | P4 | `src/orbitmesh/session_state.py` | `tests/test_session_state.py` | partial |
-| R-04 | P3 | — | — | pending |
+| R-04 | APP-004, P6 | `src/orbitmesh/retrieval/__init__.py` | `tests/test_retrieval.py` | partial |
 | R-05 | P4, P5 | `src/orbitmesh/session_state.py` | `tests/test_session_state.py` | partial |
-| R-06 | P3 | — | — | pending |
+| R-06 | APP-004, P6 | `src/orbitmesh/retrieval/__init__.py` | `tests/test_retrieval.py` | partial |
 | R-07 | P4, P5 | `src/orbitmesh/session_state.py` | `tests/test_session_state.py` | partial |
 | R-08 | P2 | — | — | pending |
-| R-09 | P3, P5 | — | — | pending |
-| R-10 | P2, P3, P4, P5 | — | — | pending |
+| R-09 | APP-004, P5, P6 | `src/orbitmesh/retrieval/__init__.py` | `tests/test_retrieval.py` | partial |
+| R-10 | P2, APP-004, P4, P5 | — | — | pending |
 | R-11 | P7 | — | — | pending |
 | R-12 | P7 | — | — | pending |
 | R-13 | P5, P7 | — | — | pending |
 | R-14 | P7 | — | — | pending |
 | R-15 | P7 | — | — | pending |
-| R-16 | P4, P5 | `src/orbitmesh/session_state.py` | `tests/test_session_state.py` | partial |
+| R-16 | P4, P5, P6 | `src/orbitmesh/session_state.py` | `tests/test_session_state.py` | partial |
 | R-17 | APP-001, APP-002 | `Makefile`, `pyproject.toml` | `tests/test_interactive_cli.py`, `tests/test_jsonl_transport.py` | partial |
 | R-18 | APP-001, APP-002 | `scripts/chat.sh` | `tests/test_interactive_cli.py`, `scripts/check_contract.py` | partial |
 | R-19 | APP-001, APP-002 | `src/orbitmesh/chat.py`, `src/orbitmesh/cli.py`, `src/orbitmesh/transport.py` | `tests/test_interactive_cli.py`, `tests/test_jsonl_transport.py`, `scripts/check_contract.py` | done |
-| R-20 | P1 | — | — | pending |
+| R-20 | P6 | — | — | pending |
 | R-21 | APP-001, APP-002 | `scripts/chat.sh`, `src/orbitmesh/cli.py` | `tests/test_jsonl_transport.py`, `scripts/check_contract.py` | done |
 | R-22 | P8 | — | — | pending |
 | R-23 | P8 | — | — | pending |
