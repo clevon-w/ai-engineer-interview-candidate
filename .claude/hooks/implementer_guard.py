@@ -73,6 +73,8 @@ def file_path(tool: str, value: dict, root: Path, cwd: Path) -> str:
     basename = target.name
     lexical_env = tuple(part for part in candidate.parts if part.startswith(".env"))
     resolved_env = tuple(part for part in Path(rel).parts if part.startswith(".env"))
+    if rel == "evals/gold" or rel.startswith("evals/gold/"):
+        deny("Implementers cannot read or modify gold evaluations.")
     if lexical_env or resolved_env:
         readable_example = (
             tool == "Read"
@@ -83,8 +85,6 @@ def file_path(tool: str, value: dict, root: Path, cwd: Path) -> str:
         if readable_example:
             return rel
         deny("Implementers cannot access secret .env* files.")
-    if rel == "evals/gold" or rel.startswith("evals/gold/"):
-        deny("Implementers cannot read or modify gold evaluations.")
     if tool in WRITE_TOOLS and (rel == ".claude" or rel.startswith(".claude/") or rel == "scripts/check_contract.py" or rel == "corpus" or rel.startswith("corpus/") or basename.startswith(".env")):
         deny("Implementers cannot modify harness, protected, or secret paths.")
     return rel

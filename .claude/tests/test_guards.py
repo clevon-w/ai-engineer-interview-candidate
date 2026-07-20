@@ -33,6 +33,7 @@ def init_repo(base: Path) -> tuple[Path, str]:
         "scripts/check_contract.py": "# protected\n",
         ".claude/checksums/protected.sha256": "manifest\n",
         "evals/gold/case.json": "{}\n",
+        "evals/gold/.env.example": "NOT_A_REAL_SECRET=\n",
         "src/app.py": "VALUE = 1\n",
         "tests/test_app.py": "# test\n",
         "docs/requirements.md": "# requirements\n",
@@ -244,6 +245,7 @@ class ImplementerGuardTests(RepoCase):
 
     def test_gold_read_and_write_denied(self) -> None:
         self.assert_denied(self.call("Read", file_path="evals/gold/case.json"), "gold")
+        self.assert_denied(self.call("Read", file_path="evals/gold/.env.example"), "gold")
         self.assert_denied(self.call("Write", file_path="evals/gold/new.json"), "gold")
         self.assert_denied(self.call("Bash", command="python3 -m unittest evals/gold"), "catalog")
 
