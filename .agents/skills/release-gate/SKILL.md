@@ -18,7 +18,7 @@ Full command sequence and checklist: `references/release-checklist.md`.
    `./scripts/chat.sh --jsonl` with a sample line. Note any step the README
    fails to explain.
 3. Protected-file integrity: recompute and compare against
-   `.claude/checksums/protected.sha256`.
+   `.Codex/checksums/protected.sha256`.
 4. Secret scan: working tree and full history for `sk-or-` and populated
    `OPENROUTER_API_KEY=`.
 5. Offline/CI mode actually works without a real key (unset it and re-run the

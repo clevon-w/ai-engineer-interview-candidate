@@ -27,7 +27,7 @@ eval_results/
 .vscode/
 
 # Claude Code harness (local state — never committed)
-.claude/approvals/
 .claude/settings.local.json
+.claude/worktrees/
 .worktrees/
 

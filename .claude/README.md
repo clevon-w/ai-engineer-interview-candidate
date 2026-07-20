@@ -1,46 +1,67 @@
-# Claude Code harness
+# Claude Code harness (bootstrap)
 
-Project-specific harness that coordinates the OrbitMesh assignment with role
-separation, deterministic protection of supplied files, and gated integration.
-Design rationale: `docs/decisions.md` (ADR-001/002) and the plan referenced in
-`docs/status.md`.
+Minimum viable harness that develops the OrbitMesh assignment with independent
+implementation and review, deterministic protection of supplied files, and
+exact-SHA gated integration. Specification: `docs/harness/HARNESS_SPEC.md`.
+Rationale: `docs/decisions.md`.
+
+## Pinned Claude Code version
+**`2.1.212`** — the validated target. Do not run the harness on an unvalidated
+version. To adopt a newer one: update this pin, re-run the full validation
+procedure below, and record the result here.
+
+## Launch
+The main session runs as the **coordinator** (`agent: coordinator` in
+`settings.json`). It plans and dispatches; it does not write application code.
+Implementer and reviewer are spawned as isolated-worktree subagents.
 
 ## Map
-- `settings.json` — permissions (deny/ask/allow) + hook registration + session
-  orientation.
-- `hooks/` — deterministic enforcement:
-  - `protect_paths.py` (PreToolUse Edit|Write|NotebookEdit) — blocks writes to
-    corpus/, check_contract.py, checksums, .env*.
-  - `bash_guard.py` (PreToolUse Bash) — protected-path mutation, secret reads,
-    main-branch commit/merge gate, staged-content scan, force-push.
-  - `verify_protected.sh` (Stop/SubagentStop) — checksum backstop; blocks
-    finishing if protected files drift.
-  - `lint_feedback.sh` (PostToolUse Edit|Write) — non-gating ruff feedback.
-  - `implementer_guard.py`, `doc_writer_guard.py` — agent-scoped limits.
-  - `run_drill.sh` — adversarial self-test of every control (run after any
-    hook/permission/CLI change).
-- `checksums/protected.sha256` — pristine hashes of corpus/ + check_contract.py.
-- `approvals/` — merge-gate tokens `<branch / → -->.approved` holding the
-  approved head SHA (gitignored).
-- `agents/` — corpus-analyst, implementer, reviewer, logic-auditor, red-team,
-  release-verifier, doc-writer.
-- `rules/` — path-scoped constraints (00-roles, secrets always on; python,
-  corpus, evals, ci scoped).
-- `skills/` — procedures loaded on demand (corpus-map, jsonl-contract,
-  packet-authoring, implement-packet, review-packet, redteam-guardrails,
-  eval-methodology, release-gate).
+- `settings.json` — permissions (default mode, bypass disabled), the Bash
+  sandbox (enabled, fail-if-unavailable, offline, secret env stripped),
+  `worktree.baseRef: head`, and the two universal PreToolUse hooks.
+- `hooks/` — deterministic guards (all fail-closed, all emit the
+  `permissionDecision` contract):
+  - `protect_paths.py` (Read|Edit|Write|NotebookEdit) — protects corpus,
+    `check_contract.py`, checksums, and `.env*` against the file tools.
+  - `git_guard.py` (Bash) — force-push/destructive-Git denials, protected/secret
+    mutation and staging, and the exact-SHA review-record merge gate.
+  - `coordinator_guard.py`, `implementer_guard.py`, `reviewer_guard.py` —
+    agent-scoped role limits, wired from each agent's frontmatter.
+  - `verify_protected.sh` — checksum backstop retained as a **CI/release
+    utility** (not wired as a hook).
+- `tests/test_guards.py` — deterministic unit tests for every guard contract;
+  the source of truth after any hook/permission change (`python3 …`).
+- `checksums/protected.sha256` — pristine hashes of `corpus/**` +
+  `scripts/check_contract.py`.
+- `agents/` — coordinator, implementer, reviewer (bootstrap roster only).
+- `rules/` — `security.md` (always on), `application.md`, `ci.md` (path-scoped).
+- `skills/` — `packet-authoring`, `implement-packet`, `review-packet`.
+
+## Diagnostics (run in a session after restart)
+`/doctor`, `/agents`, `/hooks`, `/permissions`, `/sandbox`, `/context`,
+`/memory` — every intended field must load without warning. `claude doctor`
+(non-interactive) checks install health only.
+
+## Validation procedure
+1. `claude --version` == `2.1.212`.
+2. `shasum -a 256 -c .claude/checksums/protected.sha256` (protected files pristine).
+3. `python3 .claude/tests/test_guards.py` — all guard unit tests pass (twice).
+4. Live diagnostics above load cleanly.
+5. Live tool probes: corpus edit denied, `.env` read denied, nested Agent from
+   an implementer denied, gold read denied, reviewer non-detached verification
+   denied.
+6. Disposable smoke packet: coordinator → implementer → reviewer → exact-SHA
+   integration on a throwaway path (see `docs/harness/HARNESS_SPEC.md` §16.7).
+
+## Worktree behaviour
+Implementer/reviewer run with `isolation: worktree` based on the committed local
+`HEAD` (`worktree.baseRef: head`). Uncommitted coordinator work is intentionally
+excluded — commit the harness and packet before dispatch. The reviewer works
+from a **distinct** worktree detached at the exact implementation SHA.
 
 ## Golden rules
-1. Re-run `bash .claude/hooks/run_drill.sh` after any change under `hooks/` or
-   `settings.json`; all checks must pass before the change is used.
-2. `main` moves only via a reviewed, token-gated `--no-ff` merge.
-3. The coordinator writes an approval token only after an APPROVE verdict is
-   recorded in `docs/reviews/`.
-4. Protected files are never edited; if one looks wrong, report it.
-
-## Maintenance
-Permission-pattern spelling and some hook-event names vary across CLI
-versions. `run_drill.sh` exercises the hook *scripts* directly, so it stays
-valid across versions; after a CLI upgrade, also spot-check live wiring
-(attempt a corpus edit and `cat .env` in a session) since settings.json syntax
-is what changes.
+1. Re-run `python3 .claude/tests/test_guards.py` after any change under
+   `hooks/` or `settings.json`; get the change reviewed like code.
+2. `main` moves only via a reviewed `--no-ff` merge whose `docs/reviews/P-XX.md`
+   record pins the exact base/head SHAs — no opaque tokens.
+3. Protected files are never edited; if one looks wrong, report it.

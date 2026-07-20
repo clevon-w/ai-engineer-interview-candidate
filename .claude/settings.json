@@ -1,10 +1,16 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
   "permissions": {
+    "defaultMode": "default",
+    "disableBypassPermissionsMode": "disable",
     "deny": [
       "Read(.env)",
-      "Read(**/.env)",
       "Read(.env.local)",
+      "Read(.env.production)",
+      "Read(.env.*.local)",
+      "Edit(.env)",
+      "Write(.env)",
+      "Read(evals/gold/**)",
       "Edit(corpus/**)",
       "Write(corpus/**)",
       "Edit(scripts/check_contract.py)",
@@ -12,57 +18,100 @@
       "Edit(.claude/checksums/**)",
       "Write(.claude/checksums/**)",
       "Bash(git push --force:*)",
-      "Bash(git push -f:*)"
+      "Bash(git push -f:*)",
+      "Bash(git push --force-with-lease:*)",
+      "Bash(git reset --hard:*)",
+      "Bash(git clean -f:*)"
     ],
     "ask": [
       "Bash(git push:*)",
-      "Bash(git rebase:*)",
-      "Bash(docker compose down:*)"
+      "Bash(pip install:*)",
+      "Bash(pip3 install:*)",
+      "Bash(uv add:*)",
+      "Bash(uv pip install:*)",
+      "Bash(npm install:*)",
+      "Bash(docker compose up:*)",
+      "Bash(docker compose down:*)",
+      "WebFetch",
+      "WebSearch"
     ],
     "allow": [
-      "Bash(make:*)",
+      "Bash(git status:*)",
+      "Bash(git log:*)",
+      "Bash(git show:*)",
+      "Bash(git diff:*)",
+      "Bash(git rev-parse:*)",
+      "Bash(git branch:*)",
+      "Bash(git switch:*)",
+      "Bash(git checkout:*)",
+      "Bash(git restore:*)",
+      "Bash(git add:*)",
+      "Bash(git commit:*)",
+      "Bash(git merge:*)",
+      "Bash(git worktree:*)",
+      "Bash(git ls-files:*)",
+      "Bash(git cat-file:*)",
       "Bash(pytest:*)",
       "Bash(python:*)",
       "Bash(python3:*)",
-      "Bash(uv:*)",
-      "Bash(pip:*)",
       "Bash(ruff:*)",
+      "Bash(mypy:*)",
+      "Bash(uv run:*)",
+      "Bash(make:*)",
       "Bash(ls:*)",
+      "Bash(cat:*)",
+      "Bash(head:*)",
+      "Bash(tail:*)",
       "Bash(find:*)",
-      "Bash(mkdir:*)",
-      "Bash(shasum:*)",
-      "Bash(diff:*)",
+      "Bash(grep:*)",
       "Bash(wc:*)",
-      "Bash(git status)",
-      "Bash(git status:*)",
-      "Bash(git diff:*)",
-      "Bash(git log:*)",
-      "Bash(git show:*)",
-      "Bash(git add:*)",
-      "Bash(git commit:*)",
-      "Bash(git checkout:*)",
-      "Bash(git switch:*)",
-      "Bash(git branch:*)",
-      "Bash(git merge:*)",
-      "Bash(git restore:*)",
-      "Bash(git rev-parse:*)",
-      "Bash(git worktree:*)",
-      "Bash(git stash:*)",
-      "Bash(git tag:*)",
-      "Bash(docker compose up:*)",
-      "Bash(docker compose ps)",
-      "Bash(docker compose ps:*)"
+      "Bash(diff:*)",
+      "Bash(mkdir:*)",
+      "Bash(shasum:*)"
     ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "autoAllowBashIfSandboxed": false,
+    "allowUnsandboxedCommands": false,
+    "filesystem": {
+      "denyRead": [".env", ".env.*", "evals/gold/**"],
+      "allowRead": [".env.example"],
+      "denyWrite": [
+        "corpus/**",
+        "scripts/check_contract.py",
+        ".claude/checksums/**",
+        ".env",
+        ".env.*"
+      ]
+    },
+    "credentials": {
+      "envVars": [
+        {
+          "name": "OPENROUTER_API_KEY",
+          "mode": "deny"
+        }
+      ]
+    },
+    "network": {
+      "allowedDomains": [],
+      "allowAllUnixSockets": false,
+      "allowLocalBinding": false
+    }
+  },
+  "worktree": {
+    "baseRef": "head"
   },
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Edit|Write|NotebookEdit",
+        "matcher": "Read|Edit|Write|NotebookEdit",
         "hooks": [
           {
             "type": "command",
             "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/protect_paths.py\"",
-            "timeout": 10
+            "timeout": 15
           }
         ]
       },
@@ -71,53 +120,18 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/bash_guard.py\"",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/git_guard.py\"",
             "timeout": 20
           }
         ]
-      }
-    ],
-    "PostToolUse": [
+      },
       {
-        "matcher": "Edit|Write",
+        "matcher": "Edit|Write|NotebookEdit|Bash|Agent",
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/lint_feedback.sh\"",
-            "timeout": 30
-          }
-        ]
-      }
-    ],
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/verify_protected.sh\"",
-            "timeout": 30
-          }
-        ]
-      }
-    ],
-    "SubagentStop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/verify_protected.sh\"",
-            "timeout": 30
-          }
-        ]
-      }
-    ],
-    "SessionStart": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "cat \"$CLAUDE_PROJECT_DIR/docs/status.md\" 2>/dev/null; printf '[branch] '; git -C \"$CLAUDE_PROJECT_DIR\" branch --show-current",
-            "timeout": 10
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/coordinator_guard.py\"",
+            "timeout": 15
           }
         ]
       }
