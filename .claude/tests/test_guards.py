@@ -193,6 +193,7 @@ class CoordinatorGuardTests(RepoCase):
             "ls", "git status && whoami", "git merge --no-ff --no-commit packet/P-01", "python3 -c 'print(1)'",
             "git diff --no-index .env.local /dev/null", "git diff --output=corpus/guide.md",
             "git diff -- ':(top).env.local'", "git commit -m review --amend",
+            "git diff $'--output=corpus/guide.md' --stat", "git diff {--output=corpus/guide.md,src/app.py}",
         ):
             with self.subTest(command=command):
                 self.assert_denied(self.call("Bash", command=command), "catalog")
@@ -279,6 +280,7 @@ class ImplementerGuardTests(RepoCase):
             "pip install x", "uv sync", "curl https://example.com", "docker ps", "python3 -c 'print(1)'",
             "bash -c 'git status'", "git status && whoami", "pytest > result.txt",
             "git diff --output=corpus/guide.md", "git diff --no-index .env.local /dev/null",
+            "git diff $'--output=corpus/guide.md' --stat", "git diff {--output=.env.local,src/app.py}",
         )
         for command in commands:
             with self.subTest(command=command):
@@ -344,6 +346,7 @@ class ReviewerGuardTests(RepoCase):
             "pip install x", "curl https://example.com", "docker ps", "python3 -c 'print(1)'",
             "bash -c 'git status'", "git status | cat", "pytest > result.txt", "ruff check --fix src",
             "git diff --output=src/overwritten.py", "git diff --no-index .env.local /dev/null",
+            "git diff $'--output=corpus/guide.md' --stat", "git diff {--output=.env.local,src/app.py}",
             "pytest --junitxml=corpus/guide.md", "pytest evals/*",
             "git diff -- ':(top).env.local'", "mypy --html-report=corpus src", "ruff check --fix-only src",
             "ruff check --cache-dir corpus src", "ruff check --config evals/gold/case.json src",
