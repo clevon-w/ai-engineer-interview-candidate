@@ -272,6 +272,21 @@ class ParsingAndChunkingTests(unittest.TestCase):
         warning_chunk = next(chunk for chunk in chunks if "Warning" in chunk.text)
         self.assertIn("Perform the associated instruction", warning_chunk.text)
 
+    def test_unmarked_forward_warning_stays_with_following_instruction(self) -> None:
+        unrelated = "Unrelated background sentence. " * 55
+        warning = "> **Warning:** Hot surface."
+        instruction = "Disconnect power immediately and contact support."
+        text = (
+            f"# Forward warning\n\n{unrelated}\n\n{warning}\n\n{instruction}"
+        )
+        chunks = chunk_source(
+            self.source,
+            self.metadata,
+            parse_markdown(text, self.source.title),
+        )
+        warning_chunk = next(chunk for chunk in chunks if "Warning" in chunk.text)
+        self.assertIn(instruction, warning_chunk.text)
+
     def test_runtime_metadata_classifies_fixture_scopes_and_status(self) -> None:
         sources = {source.source_id: source for source in load_manifest(FIXTURE_CORPUS)}
         expected = {

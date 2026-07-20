@@ -98,6 +98,10 @@ def _atomic_groups(blocks: tuple[str, ...]) -> tuple[str, ...]:
         if prefer_next:
             groups.append(f"{block}\n\n{blocks[index + 1]}")
             index += 2
+        elif groups and has_next:
+            previous = groups.pop()
+            groups.append(f"{previous}\n\n{block}\n\n{blocks[index + 1]}")
+            index += 2
         elif groups:
             previous = groups.pop()
             groups.append(f"{previous}\n\n{block}")
