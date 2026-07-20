@@ -122,7 +122,15 @@ def main() -> None:
     if tool == "Agent":
         if cwd != root:
             deny("Coordinator agent dispatch must run from the project root.")
-        requested = value.get("subagent_type") or value.get("agent_type")
+        subagent_type = value.get("subagent_type")
+        agent_type = value.get("agent_type")
+        if subagent_type is not None and not isinstance(subagent_type, str):
+            deny("Coordinator agent identity is missing or ambiguous.")
+        if agent_type is not None and not isinstance(agent_type, str):
+            deny("Coordinator agent identity is missing or ambiguous.")
+        if subagent_type and agent_type and subagent_type != agent_type:
+            deny("Coordinator agent identity is missing or ambiguous.")
+        requested = subagent_type or agent_type
         if requested not in {"implementer", "reviewer"}:
             deny("Only bootstrap implementer and reviewer agents may be dispatched.")
         if requested == "implementer" and writer_exists(root):

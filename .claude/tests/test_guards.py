@@ -209,6 +209,8 @@ class CoordinatorGuardTests(RepoCase):
         for name in ("corpus-analyst", "release-verifier", "dynamic-agent", "worker"):
             with self.subTest(name=name):
                 self.assert_denied(self.call("Agent", subagent_type=name), "only")
+        self.assert_denied(self.call("Agent", subagent_type="reviewer", agent_type="dynamic-agent"), "ambiguous")
+        self.assert_denied(self.call("Agent", subagent_type=123), "ambiguous")
 
     def test_second_writer_denied(self) -> None:
         worktree = self.temp / "writer"
@@ -297,6 +299,13 @@ class ImplementerGuardTests(RepoCase):
 
     def test_file_tools_require_packet_branch_and_linked_worktree(self) -> None:
         self.assert_denied(self.call("Edit", root=self.repo, file_path="src/new.py"), "packet")
+
+    def test_standalone_repo_under_worktrees_named_directory_is_denied(self) -> None:
+        misleading_parent = self.temp / "worktrees"
+        misleading_parent.mkdir()
+        standalone, _ = init_repo(misleading_parent)
+        git(standalone, "branch", "-m", "packet/P-99-misleading")
+        self.assert_denied(self.call("Bash", root=standalone, command="git status"), "linked worktree")
 
     def test_external_verification_paths_and_nested_bash_cwd_denied(self) -> None:
         attacker = self.temp / "attacker_test.py"

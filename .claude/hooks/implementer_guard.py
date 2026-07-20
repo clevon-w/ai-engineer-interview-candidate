@@ -54,8 +54,17 @@ def context() -> tuple[str, dict, Path, Path]:
 
 def implementer_state(root: Path) -> None:
     branch = git(root, "branch", "--show-current")
-    git_dir = Path(git(root, "rev-parse", "--git-dir")).resolve(strict=False).as_posix()
-    if not branch.startswith("packet/P-") or "/worktrees/" not in git_dir:
+    git_dir = Path(git(root, "rev-parse", "--git-dir")).resolve(strict=True)
+    common_dir = Path(git(root, "rev-parse", "--git-common-dir")).resolve(strict=True)
+    top_level = Path(git(root, "rev-parse", "--show-toplevel")).resolve(strict=True)
+    linked_git_file = root / ".git"
+    linked_layout = git_dir != common_dir and git_dir.parent == common_dir / "worktrees"
+    if (
+        not branch.startswith("packet/P-")
+        or top_level != root
+        or not linked_git_file.is_file()
+        or not linked_layout
+    ):
         deny("Implementers must run on a packet/P-* branch in a linked worktree.")
 
 
