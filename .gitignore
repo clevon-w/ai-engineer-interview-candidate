@@ -26,3 +26,8 @@ eval_results/
 .idea/
 .vscode/
 
+# Claude Code harness (local state — never committed)
+.claude/approvals/
+.claude/settings.local.json
+.worktrees/
+
