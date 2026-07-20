@@ -171,7 +171,7 @@ class CoordinatorGuardTests(RepoCase):
         for command in (
             "ls", "git status && whoami", "git merge --no-ff --no-commit packet/P-01", "python3 -c 'print(1)'",
             "git diff --no-index .env.local /dev/null", "git diff --output=corpus/guide.md",
-            "git commit -m review --amend",
+            "git diff -- ':(top).env.local'", "git commit -m review --amend",
         ):
             with self.subTest(command=command):
                 self.assert_denied(self.call("Bash", command=command), "catalog")
@@ -228,6 +228,15 @@ class ImplementerGuardTests(RepoCase):
         self.assert_allowed(self.call("Bash", command="python3 .claude/tests/test_guards.py"))
         self.assert_allowed(self.call("Bash", command="python3 scripts/check_contract.py"))
 
+    def test_broad_staging_history_gold_and_globs_denied(self) -> None:
+        for command in (
+            "git add -u", "git add *", "git add ':(top)corpus/guide.md'", f"git show {self.base_sha}",
+            "git diff -- ':(top)evals/gold/case.json'", "pytest evals/*", "pytest --junitxml=corpus/guide.md",
+            "mypy --html-report=corpus src", "ruff check --fix-only src",
+        ):
+            with self.subTest(command=command):
+                self.assert_denied(self.call("Bash", command=command))
+
     def test_main_commit_and_mutating_or_external_commands_denied(self) -> None:
         self.assert_denied(self.call("Bash", root=self.repo, command="git commit -m bad"), "packet")
         commands = (
@@ -280,10 +289,12 @@ class ReviewerGuardTests(RepoCase):
             "pip install x", "curl https://example.com", "docker ps", "python3 -c 'print(1)'",
             "bash -c 'git status'", "git status | cat", "pytest > result.txt", "ruff check --fix src",
             "git diff --output=src/overwritten.py", "git diff --no-index .env.local /dev/null",
+            "pytest --junitxml=corpus/guide.md", "pytest evals/*",
+            "git diff -- ':(top).env.local'", "mypy --html-report=corpus src", "ruff check --fix-only src",
         )
         for command in commands:
             with self.subTest(command=command):
-                self.assert_denied(self.call("Bash", expected=self.base_sha, command=command), "catalog")
+                self.assert_denied(self.call("Bash", expected=self.base_sha, command=command))
 
     def test_tracked_change_invalidates_review(self) -> None:
         (self.worktree / "src/app.py").write_text("VALUE = 2\n", encoding="utf-8")

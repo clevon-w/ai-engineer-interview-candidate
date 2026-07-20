@@ -76,7 +76,7 @@ def allow_bash(tokens: list[str]) -> bool:
         return all(arg in {"--short", "--branch", "--porcelain", "--porcelain=v1", "--untracked-files=no"} for arg in args)
     if sub == "diff":
         safe_flags = {"--stat", "--name-only", "--name-status", "--check", "--cached", "--staged", "--exit-code", "--quiet", "--"}
-        return all(arg in safe_flags or bool(re.fullmatch(r"[0-9a-f]{40}(?:\.{2,3}[0-9a-f]{40})?", arg)) or (not arg.startswith("-") and not Path(arg).name.startswith(".env")) for arg in args)
+        return all(arg in safe_flags or bool(re.fullmatch(r"[0-9a-f]{40}(?:\.{2,3}[0-9a-f]{40})?", arg)) or (not arg.startswith(("-", ":")) and not re.search(r"[*?\[\]]", arg) and not Path(arg).name.startswith(".env")) for arg in args)
     if sub == "log":
         safe_flags = {"--oneline", "--decorate", "--graph", "--all", "--no-decorate"}
         return all(arg in safe_flags or bool(re.fullmatch(r"-n\d+|[0-9a-f]{4,40}", arg)) for arg in args)
@@ -86,7 +86,7 @@ def allow_bash(tokens: list[str]) -> bool:
         return args == ["HEAD"] or args == ["--show-toplevel"] or args == ["--git-dir"] or (len(args) == 2 and args[0] == "--verify" and bool(re.fullmatch(r"[0-9a-f]{40}\^\{commit\}", args[1])))
     if sub == "ls-files":
         safe_flags = {"--cached", "--modified", "--others", "--exclude-standard", "--stage", "--error-unmatch", "--"}
-        return all(arg in safe_flags or (not arg.startswith("-") and not Path(arg).name.startswith(".env")) for arg in args)
+        return all(arg in safe_flags or (not arg.startswith(("-", ":")) and not re.search(r"[*?\[\]]", arg) and not Path(arg).name.startswith(".env")) for arg in args)
     if tokens == ["git", "branch", "--show-current"] or tokens == ["git", "worktree", "list", "--porcelain"]:
         return True
     if sub == "merge":

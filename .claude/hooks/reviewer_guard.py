@@ -15,6 +15,7 @@ from typing import NoReturn
 TOOLS = {"Edit", "Write", "NotebookEdit", "Bash", "Agent"}
 FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
 SHELL_META = re.compile(r"[\n;&|<>`]|\$\(|\$\{")
+GLOB_META = re.compile(r"[*?\[\]]")
 
 
 def deny(reason: str) -> NoReturn:
@@ -73,7 +74,38 @@ def tokens(command: object) -> list[str]:
         deny("Reviewer command cannot be parsed safely.")
     if not parsed:
         deny("Reviewer command is empty.")
+    if any(GLOB_META.search(part) for part in parsed):
+        deny("Shell glob expansion is not allowed in reviewer commands.")
     return parsed
+
+
+def safe_pytest_args(args: list[str]) -> bool:
+    value_options = {"-k", "-m", "--maxfail", "--tb"}
+    safe_flags = {"-q", "-v", "-vv", "-x", "--disable-warnings", "--strict-markers", "--strict-config"}
+    expect_value = False
+    for arg in args:
+        if expect_value:
+            if not arg or GLOB_META.search(arg):
+                return False
+            expect_value = False
+            continue
+        if arg in value_options:
+            expect_value = True
+        elif arg in safe_flags or arg.startswith("--maxfail=") or arg.startswith("--tb="):
+            continue
+        elif arg.startswith("-") or Path(arg).name.startswith(".env") or arg == "evals/gold" or arg.startswith("evals/gold/") or arg == "corpus" or arg.startswith("corpus/") or arg.startswith(".claude/checksums"):
+            return False
+    return not expect_value
+
+
+def safe_mypy_args(args: list[str]) -> bool:
+    safe_flags = {"--strict", "--no-incremental", "--no-error-summary", "--pretty", "--show-error-codes"}
+    for arg in args:
+        if arg.startswith("-") and arg not in safe_flags:
+            return False
+        if not arg.startswith("-") and (Path(arg).name.startswith(".env") or arg == "evals/gold" or arg.startswith("evals/gold/") or arg == "corpus" or arg.startswith("corpus/") or arg.startswith(".claude/checksums") or GLOB_META.search(arg)):
+            return False
+    return True
 
 
 def allowed(parts: list[str]) -> bool:
@@ -83,7 +115,7 @@ def allowed(parts: list[str]) -> bool:
             return all(arg in {"--short", "--branch", "--porcelain", "--porcelain=v1", "--untracked-files=no"} for arg in args)
         if sub == "diff":
             safe_flags = {"--stat", "--name-only", "--name-status", "--check", "--cached", "--staged", "--exit-code", "--quiet", "--"}
-            return all(arg in safe_flags or bool(re.fullmatch(r"[0-9a-f]{40}(?:\.{2,3}[0-9a-f]{40})?", arg)) or (not arg.startswith("-") and not Path(arg).name.startswith(".env")) for arg in args)
+            return all(arg in safe_flags or bool(re.fullmatch(r"[0-9a-f]{40}(?:\.{2,3}[0-9a-f]{40})?", arg)) or (not arg.startswith(("-", ":")) and not GLOB_META.search(arg) and not Path(arg).name.startswith(".env")) for arg in args)
         if sub == "log":
             return all(arg in {"--oneline", "--decorate", "--graph", "--all", "--no-decorate"} or bool(re.fullmatch(r"-n\d+|[0-9a-f]{4,40}", arg)) for arg in args)
         if sub == "show":
@@ -92,24 +124,24 @@ def allowed(parts: list[str]) -> bool:
             return args in (["HEAD"], ["--show-toplevel"], ["--git-dir"])
         if sub == "ls-files":
             safe_flags = {"--cached", "--modified", "--others", "--exclude-standard", "--stage", "--error-unmatch", "--"}
-            return all(arg in safe_flags or (not arg.startswith("-") and not Path(arg).name.startswith(".env")) for arg in args)
+            return all(arg in safe_flags or (not arg.startswith(("-", ":")) and not GLOB_META.search(arg) and not Path(arg).name.startswith(".env")) for arg in args)
         if sub == "blame":
-            return len(args) == 1 and not args[0].startswith("-") and not Path(args[0]).name.startswith(".env")
+            return len(args) == 1 and not args[0].startswith(("-", ":")) and not GLOB_META.search(args[0]) and not Path(args[0]).name.startswith(".env")
         return parts == ["git", "branch", "--show-current"]
     if parts in (["python3", ".claude/tests/test_guards.py"], ["python", ".claude/tests/test_guards.py"]):
         return True
     if parts[:3] in (["python3", "-m", "unittest"], ["python", "-m", "unittest"], ["python3", "-m", "pytest"], ["python", "-m", "pytest"]):
-        return "evals/gold" not in " ".join(parts[3:])
+        return safe_pytest_args(parts[3:]) if parts[2] == "pytest" else "evals/gold" not in " ".join(parts[3:])
     if parts[0] == "pytest":
-        return "evals/gold" not in " ".join(parts[1:])
+        return safe_pytest_args(parts[1:])
     if parts in (["python3", "scripts/check_contract.py"], ["python", "scripts/check_contract.py"]):
         return True
     if parts[:2] == ["ruff", "check"]:
-        return not any(arg == "--fix" or arg.startswith("--output-file") for arg in parts[2:])
+        return not any(arg.startswith("--fix") or arg.startswith("--output-file") for arg in parts[2:])
     if parts[:2] == ["ruff", "format"]:
         return "--check" in parts[2:]
     if parts[0] == "mypy":
-        return not any(arg.startswith("--junit-xml") for arg in parts[1:])
+        return safe_mypy_args(parts[1:])
     if parts[0] == "make" and len(parts) == 2 and parts[1] in {"test", "ingest", "chat"}:
         return True
     if parts == ["./scripts/chat.sh", "--jsonl"] or parts == ["./scripts/ingest.sh"]:

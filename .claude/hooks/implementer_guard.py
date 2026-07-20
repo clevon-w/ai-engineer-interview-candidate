@@ -15,6 +15,7 @@ from typing import NoReturn
 TOOLS = {"Read", "Edit", "Write", "NotebookEdit", "Bash", "Agent"}
 WRITE_TOOLS = {"Edit", "Write", "NotebookEdit"}
 SHELL_META = re.compile(r"[\n;&|<>`]|\$\(|\$\{")
+GLOB_META = re.compile(r"[*?\[\]]")
 
 
 def deny(reason: str) -> NoReturn:
@@ -85,6 +86,8 @@ def tokens(command: object) -> list[str]:
         deny("Implementer command cannot be parsed safely.")
     if not parsed:
         deny("Implementer command is empty.")
+    if any(GLOB_META.search(part) for part in parsed):
+        deny("Shell glob and pathspec expansion is not allowed in implementer commands.")
     return parsed
 
 
@@ -100,7 +103,52 @@ def forbidden_stage(items: list[str]) -> bool:
     )
 
 
-def allowed_command(parts: list[str]) -> bool:
+def explicit_stage_paths(root: Path, args: list[str]) -> bool:
+    if not args:
+        return False
+    for raw in args:
+        if raw.startswith("-") or raw.startswith(":") or GLOB_META.search(raw):
+            return False
+        try:
+            target = (root / raw).resolve(strict=True)
+            rel = target.relative_to(root).as_posix()
+        except (OSError, RuntimeError, ValueError):
+            return False
+        if target.is_dir() or forbidden_stage([rel]):
+            return False
+    return True
+
+
+def safe_pytest_args(args: list[str]) -> bool:
+    value_options = {"-k", "-m", "--maxfail", "--tb"}
+    safe_flags = {"-q", "-v", "-vv", "-x", "--disable-warnings", "--strict-markers", "--strict-config"}
+    expect_value = False
+    for arg in args:
+        if expect_value:
+            if not arg or GLOB_META.search(arg):
+                return False
+            expect_value = False
+            continue
+        if arg in value_options:
+            expect_value = True
+        elif arg in safe_flags or arg.startswith("--maxfail=") or arg.startswith("--tb="):
+            continue
+        elif arg.startswith("-") or forbidden_runtime([arg]) or forbidden_stage([arg]) or GLOB_META.search(arg):
+            return False
+    return not expect_value
+
+
+def safe_mypy_args(args: list[str]) -> bool:
+    safe_flags = {"--strict", "--no-incremental", "--no-error-summary", "--pretty", "--show-error-codes"}
+    for arg in args:
+        if arg.startswith("-") and arg not in safe_flags:
+            return False
+        if not arg.startswith("-") and (forbidden_runtime([arg]) or forbidden_stage([arg]) or GLOB_META.search(arg)):
+            return False
+    return True
+
+
+def allowed_command(parts: list[str], root: Path) -> bool:
     if parts[0] == "git" and len(parts) >= 2:
         sub = parts[1]
         args = parts[2:]
@@ -108,11 +156,14 @@ def allowed_command(parts: list[str]) -> bool:
             return all(arg in {"--short", "--branch", "--porcelain", "--porcelain=v1", "--untracked-files=no"} for arg in args)
         if sub == "diff":
             safe_flags = {"--stat", "--name-only", "--name-status", "--check", "--cached", "--staged", "--exit-code", "--quiet", "--"}
-            return all(arg in safe_flags or bool(re.fullmatch(r"[0-9a-f]{40}(?:\.{2,3}[0-9a-f]{40})?", arg)) or (not arg.startswith("-") and not forbidden_stage([arg])) for arg in args)
+            valid = all(arg in safe_flags or (not arg.startswith(("-", ":")) and not forbidden_stage([arg])) for arg in args)
+            content_suppressed = any(arg in {"--stat", "--name-only", "--name-status", "--check", "--quiet"} for arg in args)
+            explicit_paths = "--" in args and any(arg not in safe_flags for arg in args[args.index("--") + 1 :])
+            return valid and (content_suppressed or explicit_paths)
         if sub == "log":
             return all(arg in {"--oneline", "--decorate", "--graph", "--all", "--no-decorate"} or bool(re.fullmatch(r"-n\d+|[0-9a-f]{4,40}", arg)) for arg in args)
         if sub == "show":
-            return all(arg in {"--stat", "--name-only", "--name-status", "--format=fuller", "--format=oneline"} or bool(re.fullmatch(r"[0-9a-f]{40}", arg)) for arg in args)
+            return False
         if sub == "rev-parse":
             return args in (["HEAD"], ["--show-toplevel"], ["--git-dir"])
         if sub == "ls-files":
@@ -123,24 +174,24 @@ def allowed_command(parts: list[str]) -> bool:
         if sub == "branch" and parts == ["git", "branch", "--show-current"]:
             return True
         if sub == "add":
-            return len(parts) >= 3 and not any(x in {"-A", "--all", "."} for x in parts[2:]) and not forbidden_stage(parts[2:])
+            return explicit_stage_paths(root, parts[2:])
         if sub == "commit":
             return len(parts) >= 4 and parts[2] == "-m" and "--no-verify" not in parts
         return False
     if parts in (["python3", ".claude/tests/test_guards.py"], ["python", ".claude/tests/test_guards.py"]):
         return True
     if parts[:3] in (["python3", "-m", "unittest"], ["python", "-m", "unittest"], ["python3", "-m", "pytest"], ["python", "-m", "pytest"]):
-        return not forbidden_runtime(parts[3:])
+        return safe_pytest_args(parts[3:]) if parts[2] == "pytest" else not forbidden_runtime(parts[3:]) and not any(forbidden_stage([arg]) for arg in parts[3:])
     if parts[0] == "pytest":
-        return not forbidden_runtime(parts[1:])
+        return safe_pytest_args(parts[1:])
     if parts in (["python3", "scripts/check_contract.py"], ["python", "scripts/check_contract.py"]):
         return True
     if parts[:2] == ["ruff", "check"]:
-        return not any(arg == "--fix" or arg.startswith("--output-file") for arg in parts[2:])
+        return not any(arg.startswith("--fix") or arg.startswith("--output-file") for arg in parts[2:])
     if parts[:2] == ["ruff", "format"]:
         return "--check" in parts[2:]
     if parts[0] == "mypy":
-        return not any(arg.startswith("--junit-xml") for arg in parts[1:])
+        return safe_mypy_args(parts[1:])
     if parts[0] == "make" and len(parts) == 2 and parts[1] in {"test", "ingest", "chat"}:
         return True
     if parts == ["./scripts/chat.sh", "--jsonl"] or parts == ["./scripts/ingest.sh"]:
@@ -160,7 +211,7 @@ def main() -> None:
         return
     implementer_state(root)
     parts = tokens(value.get("command"))
-    if forbidden_runtime(parts) or not allowed_command(parts):
+    if forbidden_runtime(parts) or not allowed_command(parts, root):
         deny("Implementer command is outside the offline packet command catalog.")
 
 
