@@ -197,6 +197,7 @@ class CoordinatorGuardTests(RepoCase):
             "git diff -- ':(top).env.local'", "git commit -m review --amend",
             "git diff $'--output=corpus/guide.md' --stat", "git diff {--output=corpus/guide.md,src/app.py}",
             "ruff format # --check --no-cache src", "git diff ~ --stat",
+            "git commit -m *", "git commit -m '?'",
         ):
             with self.subTest(command=command):
                 self.assert_denied(self.call("Bash", command=command), "catalog")

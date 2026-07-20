@@ -15,6 +15,7 @@ from typing import NoReturn
 TOOLS = {"Edit", "Write", "NotebookEdit", "Bash", "Agent"}
 FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
 SHELL_META = re.compile(r"[\x00\r\n;&|<>`$(){}#~]")
+GLOB_META = re.compile(r"[*?\[\]]")
 
 
 def deny(reason: str) -> NoReturn:
@@ -66,6 +67,8 @@ def command_tokens(command: object) -> list[str]:
         deny("Coordinator command cannot be parsed safely.")
     if not tokens:
         deny("Coordinator command is empty.")
+    if any(GLOB_META.search(token) for token in tokens):
+        deny("Coordinator command catalog does not allow shell glob expansion.")
     return tokens
 
 
