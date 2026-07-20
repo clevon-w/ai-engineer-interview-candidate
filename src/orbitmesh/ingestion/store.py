@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import urllib.error
 import urllib.request
+from dataclasses import dataclass
 from typing import Callable
 
 from orbitmesh.ingestion.embedding import DIMENSIONS
@@ -18,6 +20,13 @@ from orbitmesh.ingestion.models import (
 
 Requester = Callable[[str, str, object], object]
 COLLECTION_NAME = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+@dataclass(frozen=True)
+class QdrantSearchResult:
+    point_id: str
+    score: float
+    payload: dict[str, object]
 
 
 class QdrantStore:
@@ -84,6 +93,70 @@ class QdrantStore:
             removed_sources=len(removed),
             final_points=sum(len(points) for points in points_by_source.values()),
         )
+
+    def search(
+        self, vector: tuple[float, ...], limit: int
+    ) -> tuple[QdrantSearchResult, ...]:
+        """Read matching points with payloads from the existing collection."""
+        if (
+            isinstance(limit, bool)
+            or not isinstance(limit, int)
+            or limit < 1
+        ):
+            raise IngestionError("Qdrant search limit must be a positive integer")
+        if len(vector) != DIMENSIONS or any(not math.isfinite(value) for value in vector):
+            raise IngestionError(f"Qdrant search vector must have {DIMENSIONS} finite values")
+
+        response = self._request("GET", self._collection_path, None)
+        if response is None:
+            raise IngestionError("Qdrant collection is absent; run make ingest first")
+        try:
+            points_count = response["result"]["points_count"]
+        except (KeyError, TypeError):
+            raise IngestionError("Qdrant collection response has invalid point count") from None
+        if not isinstance(points_count, int) or points_count < 1:
+            raise IngestionError("Qdrant collection is empty; run make ingest first")
+
+        response = self._request(
+            "POST",
+            f"{self._collection_path}/points/search",
+            {
+                "vector": list(vector),
+                "limit": limit,
+                "with_payload": True,
+                "with_vector": False,
+            },
+        )
+        try:
+            raw_results = response["result"]
+        except (KeyError, TypeError):
+            raise IngestionError("Qdrant search response is invalid") from None
+        if not isinstance(raw_results, list):
+            raise IngestionError("Qdrant search response is invalid")
+
+        results: list[QdrantSearchResult] = []
+        for item in raw_results:
+            if not isinstance(item, dict):
+                raise IngestionError("Qdrant search response is invalid")
+            point_id = item.get("id")
+            score = item.get("score")
+            payload = item.get("payload")
+            if (
+                not isinstance(point_id, str)
+                or isinstance(score, bool)
+                or not isinstance(score, (int, float))
+                or not math.isfinite(float(score))
+                or not isinstance(payload, dict)
+            ):
+                raise IngestionError("Qdrant search response is invalid")
+            results.append(
+                QdrantSearchResult(
+                    point_id=point_id,
+                    score=float(score),
+                    payload=dict(payload),
+                )
+            )
+        return tuple(results)
 
     def _source_ids(self) -> set[str]:
         source_ids: set[str] = set()
