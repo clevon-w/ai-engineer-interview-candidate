@@ -1,7 +1,7 @@
 ---
 id: APP-001
 title: Minimal JSONL Transport
-status: ready
+status: merged
 base_sha: 8f1ef1bae5b7ecea17a37b1b3fb0e1da6f5f7ad4
 requirements:
   - R-02
