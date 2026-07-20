@@ -1,0 +1,11 @@
+[build-system]
+requires = []
+build-backend = "orbitmesh._build_backend"
+backend-path = ["src"]
+
+[project]
+name = "orbitmesh-support-assistant"
+version = "0.1.0"
+description = "Corpus-grounded OrbitMesh support assistant"
+requires-python = ">=3.12"
+dependencies = []
