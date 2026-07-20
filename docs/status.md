@@ -19,10 +19,17 @@ Phase 0 — harness build. Application not started.
 | P7 | CI workflow (offline mode + checksum job) | not created | — | — |
 | P8 | Design note + README polish | not created | — | — |
 
+## Decisions locked (ADR-003)
+Python 3.12 + uv · supplied Qdrant via Docker · keep .claude/ in submission ·
+develop local (no pushes until near submission).
+
 ## Next action
-Complete Phase 1 (requirements finalized + corpus-analyst run) after the
-harness branch is reviewed and merged. Open questions in the plan §15 await
-the user (stack, vector DB, budget, remote, ship-harness, review depth).
+1. Restart Claude Code so settings.json hooks are live (scripts verified;
+   wiring activates on restart).
+2. Review + merge harness/setup into main via the gate.
+3. Phase 1: finalize requirements, run corpus-analyst, seed evals/gold/.
+Still open (plan §15): OpenRouter budget/model preference, LLM-judge spend cap,
+per-packet review depth (opus everywhere vs sonnet for low-risk packets).
 
 ## Notes
 - Protected: corpus/**, scripts/check_contract.py, .env* — hook-enforced.

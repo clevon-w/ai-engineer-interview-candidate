@@ -1,8 +1,32 @@
 # Decision records (ADR-lite)
 
-Newest first. Each: context → decision → consequences. Application-stack ADRs
-(language, vector DB, models, chunking) are added in Phase 2 from the Plan
-agent's output.
+Newest first. Each: context → decision → consequences. Remaining application-stack ADRs (embedding + chat models, chunking) are added
+in Phase 2 from the Plan agent's output.
+
+## ADR-003 — Stack, infra, and submission choices (user-decided)
+**Context:** Four harness/project questions needed human judgment before
+Phase 1 could proceed (plan §15).
+**Decision:**
+- **Language/tooling:** Python 3.12 + uv (matches `check_contract.py` and the
+  RAG ecosystem).
+- **Vector DB:** the supplied Qdrant service via docker-compose (not an
+  embedded store). `make setup`/`ingest` bring it up with `docker compose up
+  -d --wait`; Docker must be available on dev and CI runners.
+- **Ship the harness:** `.claude/` stays in the submitted repo as evidence of
+  process; the design note (R-25 q7) describes it.
+- **Remote:** develop locally; no branch pushes until near submission. The
+  GitHub Actions workflow (P7) is authored and validated locally
+  (`act`/manual dry-run) and only runs on the remote once pushed at the end.
+**Consequences:**
+- CI's "no paid credentials" rule (R-24) constrains **models/embeddings**, not
+  the vector DB — Qdrant runs as a service container in Actions, so CI still
+  needs a local/mock embedding path plus the Qdrant service. Document both.
+- Docker is now a hard dependency of `make setup`; the release gate's
+  clean-room run must have Docker, and README must state it.
+- Keeping `.claude/` in-repo means the harness itself is part of the reviewed
+  artifact — hold it to the same review bar as application code.
+- Local-only until the end defers real Actions runs; mitigate by validating
+  the workflow offline so the first remote run isn't the first real test.
 
 ## ADR-002 — Subagents + files over agent teams
 **Context:** The workflow needs role separation (implement vs. review vs.
