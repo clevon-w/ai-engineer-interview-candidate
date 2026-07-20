@@ -30,13 +30,15 @@ def context() -> tuple[str, dict, Path, Path]:
     if not isinstance(data, dict) or data.get("hook_event_name") != "PreToolUse":
         deny("Expected a PreToolUse hook event.")
     tool, tool_input, cwd_raw = data.get("tool_name"), data.get("tool_input"), data.get("cwd")
-    if tool not in TOOLS or not isinstance(tool_input, dict) or not isinstance(cwd_raw, str):
+    if tool not in TOOLS or not isinstance(tool_input, dict) or not isinstance(cwd_raw, str) or not cwd_raw:
         deny("Missing or invalid coordinator hook fields.")
     root_raw = os.environ.get("CLAUDE_PROJECT_DIR")
     try:
         if not root_raw:
             raise ValueError
         root, cwd = Path(root_raw).resolve(strict=True), Path(cwd_raw).resolve(strict=True)
+        if not root.is_dir() or not cwd.is_dir():
+            raise ValueError
         cwd.relative_to(root)
     except (OSError, RuntimeError, ValueError):
         deny("Invalid project root or coordinator CWD.")
@@ -115,6 +117,8 @@ def main() -> None:
             deny("Coordinator edits are limited to requirements, decisions, packets, and review records.")
         return
     if tool == "Agent":
+        if cwd != root:
+            deny("Coordinator agent dispatch must run from the project root.")
         requested = value.get("subagent_type") or value.get("agent_type")
         if requested not in {"implementer", "reviewer"}:
             deny("Only bootstrap implementer and reviewer agents may be dispatched.")
@@ -122,6 +126,8 @@ def main() -> None:
             deny("A packet writer worktree is already active.")
         return
     if tool == "Bash":
+        if cwd != root:
+            deny("Coordinator Bash commands must run from the project root.")
         if not allow_bash(command_tokens(value.get("command"))):
             deny("Coordinator Bash command is outside the fixed inspection/integration catalog.")
         return

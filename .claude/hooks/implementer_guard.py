@@ -40,7 +40,7 @@ def context() -> tuple[str, dict, Path, Path]:
         deny("Expected a PreToolUse hook event.")
     tool, value, cwd_raw = data.get("tool_name"), data.get("tool_input"), data.get("cwd")
     root_raw = os.environ.get("CLAUDE_PROJECT_DIR")
-    if tool not in TOOLS or not isinstance(value, dict) or not isinstance(cwd_raw, str) or not root_raw:
+    if tool not in TOOLS or not isinstance(value, dict) or not isinstance(cwd_raw, str) or not cwd_raw or not root_raw:
         deny("Missing or invalid implementer hook fields.")
     try:
         root, cwd = Path(root_raw).resolve(strict=True), Path(cwd_raw).resolve(strict=True)
@@ -140,10 +140,34 @@ def explicit_stage_paths(root: Path, args: list[str]) -> bool:
     return True
 
 
-def safe_pytest_args(args: list[str]) -> bool:
+def safe_repo_target(root: Path, raw: str) -> bool:
+    if not raw or raw.startswith(":") or GLOB_META.search(raw):
+        return False
+    try:
+        target = (Path(raw) if Path(raw).is_absolute() else root / raw).resolve(strict=True)
+        target.relative_to(root)
+    except (OSError, RuntimeError, ValueError):
+        return False
+    restricted = [root / "evals/gold", root / "corpus", root / ".claude", root / "scripts/check_contract.py"]
+    for boundary in restricted:
+        try:
+            target.relative_to(boundary)
+            return False
+        except ValueError:
+            pass
+        try:
+            boundary.relative_to(target)
+            return False
+        except ValueError:
+            pass
+    return not any(part.startswith(".env") for part in target.relative_to(root).parts)
+
+
+def safe_pytest_args(root: Path, args: list[str]) -> bool:
     value_options = {"-k", "-m", "--maxfail", "--tb"}
     safe_flags = {"-q", "-v", "-vv", "-x", "--disable-warnings", "--strict-markers", "--strict-config"}
     expect_value = False
+    targets = []
     for arg in args:
         if expect_value:
             if not arg or GLOB_META.search(arg):
@@ -154,22 +178,39 @@ def safe_pytest_args(args: list[str]) -> bool:
             expect_value = True
         elif arg in safe_flags or arg.startswith("--maxfail=") or arg.startswith("--tb="):
             continue
-        elif arg.startswith("-") or forbidden_runtime([arg]) or forbidden_stage([arg]) or GLOB_META.search(arg):
+        elif arg.startswith("-") or not safe_repo_target(root, arg):
             return False
-    return not expect_value
+        else:
+            targets.append(arg)
+    return not expect_value and bool(targets)
 
 
-def safe_mypy_args(args: list[str]) -> bool:
+def safe_unittest_args(root: Path, args: list[str]) -> bool:
+    safe_flags = {"-v", "--verbose", "-q", "--quiet", "-f", "--failfast", "-b", "--buffer", "-c", "--catch"}
+    targets = []
+    for arg in args:
+        if arg in safe_flags:
+            continue
+        if arg.startswith("-") or arg == "discover" or not safe_repo_target(root, arg):
+            return False
+        targets.append(arg)
+    return bool(targets)
+
+
+def safe_mypy_args(root: Path, args: list[str]) -> bool:
     safe_flags = {"--strict", "--no-incremental", "--no-error-summary", "--pretty", "--show-error-codes"}
+    targets = []
     for arg in args:
         if arg.startswith("-") and arg not in safe_flags:
             return False
-        if not arg.startswith("-") and (forbidden_runtime([arg]) or forbidden_stage([arg]) or GLOB_META.search(arg)):
-            return False
-    return True
+        if not arg.startswith("-"):
+            if not safe_repo_target(root, arg):
+                return False
+            targets.append(arg)
+    return bool(targets)
 
 
-def safe_ruff_args(mode: str, args: list[str]) -> bool:
+def safe_ruff_args(root: Path, mode: str, args: list[str]) -> bool:
     allowed_flags = {"--no-cache", "--quiet", "--verbose"}
     if mode == "check":
         allowed_flags.add("--no-fix")
@@ -185,7 +226,7 @@ def safe_ruff_args(mode: str, args: list[str]) -> bool:
             if arg not in allowed_flags:
                 return False
         else:
-            if arg.startswith(":") or forbidden_stage([arg]) or GLOB_META.search(arg):
+            if not safe_repo_target(root, arg):
                 return False
             paths.append(arg)
     return bool(paths)
@@ -224,15 +265,15 @@ def allowed_command(parts: list[str], root: Path) -> bool:
     if parts in (["python3", ".claude/tests/test_guards.py"], ["python", ".claude/tests/test_guards.py"]):
         return True
     if parts[:3] in (["python3", "-m", "unittest"], ["python", "-m", "unittest"], ["python3", "-m", "pytest"], ["python", "-m", "pytest"]):
-        return safe_pytest_args(parts[3:]) if parts[2] == "pytest" else not forbidden_runtime(parts[3:]) and not any(forbidden_stage([arg]) for arg in parts[3:])
+        return safe_pytest_args(root, parts[3:]) if parts[2] == "pytest" else safe_unittest_args(root, parts[3:])
     if parts[0] == "pytest":
-        return safe_pytest_args(parts[1:])
+        return safe_pytest_args(root, parts[1:])
     if parts in (["python3", "scripts/check_contract.py"], ["python", "scripts/check_contract.py"]):
         return True
     if parts[:2] in (["ruff", "check"], ["ruff", "format"]):
-        return safe_ruff_args(parts[1], parts[2:])
+        return safe_ruff_args(root, parts[1], parts[2:])
     if parts[0] == "mypy":
-        return safe_mypy_args(parts[1:])
+        return safe_mypy_args(root, parts[1:])
     if parts[0] == "make" and len(parts) == 2 and parts[1] in {"test", "ingest", "chat"}:
         return True
     if parts == ["./scripts/chat.sh", "--jsonl"] or parts == ["./scripts/ingest.sh"]:
@@ -250,6 +291,8 @@ def main() -> None:
         implementer_state(root)
         file_path(tool, value, root, cwd)
         return
+    if cwd != root:
+        deny("Implementer Bash commands must run from the worktree root.")
     implementer_state(root)
     parts = tokens(value.get("command"))
     if forbidden_runtime(parts) or not allowed_command(parts, root):

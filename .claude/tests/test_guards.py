@@ -67,11 +67,18 @@ def decision(result: subprocess.CompletedProcess[str]) -> str | None:
     if not result.stdout:
         return None
     body = json.loads(result.stdout)
+    if set(body) != {"hookSpecificOutput"}:
+        raise AssertionError(f"unexpected denial envelope: {body}")
     output = body["hookSpecificOutput"]
     if set(output) != {"hookEventName", "permissionDecision", "permissionDecisionReason"}:
         raise AssertionError(f"unexpected denial fields: {output}")
     if output["hookEventName"] != "PreToolUse" or output["permissionDecision"] != "deny":
         raise AssertionError(f"invalid denial: {output}")
+    if not isinstance(output["permissionDecisionReason"], str) or not output["permissionDecisionReason"]:
+        raise AssertionError(f"invalid denial reason: {output}")
+    expected_wire = json.dumps(body, separators=(",", ":")) + "\n"
+    if result.stdout != expected_wire:
+        raise AssertionError(f"non-canonical denial payload: {result.stdout!r}")
     return output["permissionDecisionReason"]
 
 
@@ -93,6 +100,10 @@ class RepoCase(unittest.TestCase):
         self.assertIsNotNone(reason)
         if contains:
             self.assertIn(contains.lower(), reason.lower())
+
+    def assert_denied_exact(self, result: subprocess.CompletedProcess[str], reason: str) -> None:
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(decision(result), reason)
 
 
 class ProtectPathsTests(RepoCase):
@@ -149,8 +160,11 @@ class ProtectPathsTests(RepoCase):
         self.assert_allowed(self.call("Write", "src/new.py"))
 
     def test_malformed_and_incomplete_input_fail_closed(self) -> None:
-        self.assert_denied(invoke(self.script, {}, self.repo, raw="{"), "malformed")
+        self.assert_denied_exact(invoke(self.script, {}, self.repo, raw="{"), "Malformed hook input.")
         self.assert_denied(invoke(self.script, {"hook_event_name": "PreToolUse"}, self.repo), "fields")
+        data = payload("Read", self.repo, file_path="src/app.py")
+        data["cwd"] = ""
+        self.assert_denied(invoke(self.script, data, self.repo), "fields")
 
 
 class CoordinatorGuardTests(RepoCase):
@@ -196,7 +210,15 @@ class CoordinatorGuardTests(RepoCase):
         self.assert_denied(self.call("Agent", subagent_type="implementer"), "already")
 
     def test_malformed_input_denied(self) -> None:
-        self.assert_denied(invoke(self.script, {}, self.repo, raw="not-json"), "malformed")
+        self.assert_denied_exact(invoke(self.script, {}, self.repo, raw="not-json"), "Malformed hook input.")
+        data = payload("Bash", self.repo, command="git status")
+        data["cwd"] = ""
+        self.assert_denied(invoke(self.script, data, self.repo), "fields")
+
+    def test_bash_and_dispatch_require_repository_root_cwd(self) -> None:
+        nested = self.repo / "docs"
+        self.assert_denied(invoke(self.script, payload("Bash", nested, command="git status"), self.repo), "root")
+        self.assert_denied(invoke(self.script, payload("Agent", nested, subagent_type="reviewer"), self.repo), "root")
 
 
 class ImplementerGuardTests(RepoCase):
@@ -207,9 +229,9 @@ class ImplementerGuardTests(RepoCase):
         self.worktree = self.temp / "implementer"
         git(self.repo, "worktree", "add", "-b", "packet/P-90-test", str(self.worktree), self.base_sha)
 
-    def call(self, tool: str, root: Path | None = None, **tool_input: object) -> subprocess.CompletedProcess[str]:
+    def call(self, tool: str, root: Path | None = None, cwd: Path | None = None, **tool_input: object) -> subprocess.CompletedProcess[str]:
         project = root or self.worktree
-        return invoke(self.script, payload(tool, project, **tool_input), project)
+        return invoke(self.script, payload(tool, cwd or project, **tool_input), project)
 
     def test_ordinary_source_and_test_file_access_allowed(self) -> None:
         self.assert_allowed(self.call("Read", file_path="src/app.py"))
@@ -236,6 +258,7 @@ class ImplementerGuardTests(RepoCase):
         self.assert_allowed(self.call("Bash", command="python3 scripts/check_contract.py"))
         self.assert_allowed(self.call("Bash", command="ruff check --no-cache src"))
         self.assert_allowed(self.call("Bash", command="ruff format --check --no-cache src"))
+        self.assert_allowed(self.call("Bash", command="mypy --no-incremental src"))
 
     def test_broad_staging_history_gold_and_globs_denied(self) -> None:
         for command in (
@@ -244,6 +267,7 @@ class ImplementerGuardTests(RepoCase):
             "mypy --html-report=corpus src", "ruff check --fix-only src", "git commit -m probe -a",
             "ruff check --cache-dir corpus src", "ruff check --config evals/gold/case.json src",
             "ruff format --check --cache-dir corpus src",
+            "pytest .", "ruff check --no-cache .", "mypy --no-incremental .",
         ):
             with self.subTest(command=command):
                 self.assert_denied(self.call("Bash", command=command))
@@ -263,6 +287,13 @@ class ImplementerGuardTests(RepoCase):
     def test_file_tools_require_packet_branch_and_linked_worktree(self) -> None:
         self.assert_denied(self.call("Edit", root=self.repo, file_path="src/new.py"), "packet")
 
+    def test_external_verification_paths_and_nested_bash_cwd_denied(self) -> None:
+        attacker = self.temp / "attacker_test.py"
+        attacker.write_text("raise RuntimeError('must not execute')\n", encoding="utf-8")
+        self.assert_denied(self.call("Bash", command=f"pytest {attacker}"), "catalog")
+        self.assert_denied(self.call("Bash", command=f"python3 -m unittest discover -s {self.temp}"), "catalog")
+        self.assert_denied(self.call("Bash", cwd=self.worktree / "docs", command="make test"), "root")
+
     def test_secret_alias_and_descendant_reads_denied(self) -> None:
         (self.worktree / ".env.vault").mkdir()
         (self.worktree / ".env.vault" / "secret.txt").write_text("secret\n", encoding="utf-8")
@@ -271,7 +302,10 @@ class ImplementerGuardTests(RepoCase):
         self.assert_denied(self.call("Read", file_path=".env.vault/secret.txt"), ".env")
 
     def test_malformed_input_denied(self) -> None:
-        self.assert_denied(invoke(self.script, {}, self.worktree, raw="["), "malformed")
+        self.assert_denied_exact(invoke(self.script, {}, self.worktree, raw="["), "Malformed hook input.")
+        data = payload("Bash", self.worktree, command="git status")
+        data["cwd"] = ""
+        self.assert_denied(invoke(self.script, data, self.worktree), "fields")
 
 
 class ReviewerGuardTests(RepoCase):
@@ -282,10 +316,10 @@ class ReviewerGuardTests(RepoCase):
         self.worktree = self.temp / "reviewer"
         git(self.repo, "worktree", "add", "--detach", str(self.worktree), self.base_sha)
 
-    def call(self, tool: str, root: Path | None = None, expected: str | None = None, **tool_input: object) -> subprocess.CompletedProcess[str]:
+    def call(self, tool: str, root: Path | None = None, cwd: Path | None = None, expected: str | None = None, **tool_input: object) -> subprocess.CompletedProcess[str]:
         project = root or self.worktree
         env = {} if expected is None else {"ORBITMESH_REVIEW_HEAD_SHA": expected}
-        return invoke(self.script, payload(tool, project, **tool_input), project, env)
+        return invoke(self.script, payload(tool, cwd or project, **tool_input), project, env)
 
     def test_exact_detached_sha_and_approved_commands_allowed(self) -> None:
         self.assert_allowed(self.call("Bash", expected=self.base_sha, command="git status --short"))
@@ -293,6 +327,7 @@ class ReviewerGuardTests(RepoCase):
         self.assert_allowed(self.call("Bash", expected=self.base_sha, command="python3 .claude/tests/test_guards.py"))
         self.assert_allowed(self.call("Bash", expected=self.base_sha, command="ruff check --no-cache src"))
         self.assert_allowed(self.call("Bash", expected=self.base_sha, command="ruff format --check --no-cache src"))
+        self.assert_allowed(self.call("Bash", expected=self.base_sha, command="mypy --no-incremental src"))
 
     def test_missing_wrong_sha_and_branch_checkout_denied(self) -> None:
         self.assert_denied(self.call("Bash", command="git status"), "ORBITMESH")
@@ -313,6 +348,7 @@ class ReviewerGuardTests(RepoCase):
             "git diff -- ':(top).env.local'", "mypy --html-report=corpus src", "ruff check --fix-only src",
             "ruff check --cache-dir corpus src", "ruff check --config evals/gold/case.json src",
             "ruff format --check --cache-dir corpus src",
+            "pytest .", "ruff check --no-cache .", "mypy --no-incremental .",
         )
         for command in commands:
             with self.subTest(command=command):
@@ -322,8 +358,18 @@ class ReviewerGuardTests(RepoCase):
         (self.worktree / "src/app.py").write_text("VALUE = 2\n", encoding="utf-8")
         self.assert_denied(self.call("Bash", expected=self.base_sha, command="git status"), "tracked changes")
 
+    def test_external_verification_paths_and_nested_bash_cwd_denied(self) -> None:
+        attacker = self.temp / "attacker_test.py"
+        attacker.write_text("raise RuntimeError('must not execute')\n", encoding="utf-8")
+        self.assert_denied(self.call("Bash", expected=self.base_sha, command=f"pytest {attacker}"), "catalog")
+        self.assert_denied(self.call("Bash", expected=self.base_sha, command=f"python3 -m unittest discover -s {self.temp}"), "catalog")
+        self.assert_denied(self.call("Bash", cwd=self.worktree / "docs", expected=self.base_sha, command="make test"), "root")
+
     def test_malformed_input_denied(self) -> None:
-        self.assert_denied(invoke(self.script, {}, self.worktree, {"ORBITMESH_REVIEW_HEAD_SHA": self.base_sha}, raw="{"), "malformed")
+        self.assert_denied_exact(invoke(self.script, {}, self.worktree, {"ORBITMESH_REVIEW_HEAD_SHA": self.base_sha}, raw="{"), "Malformed hook input.")
+        data = payload("Bash", self.worktree, command="git status")
+        data["cwd"] = ""
+        self.assert_denied(invoke(self.script, data, self.worktree, {"ORBITMESH_REVIEW_HEAD_SHA": self.base_sha}), "fields")
 
 
 if __name__ == "__main__":
