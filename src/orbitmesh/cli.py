@@ -4,22 +4,18 @@ from __future__ import annotations
 
 import json
 import sys
-from typing import TextIO
+from typing import Callable, TextIO, cast
+from uuid import uuid4
 
-from orbitmesh.transport import DummyAgent, TransportResponse, invalid_request_response
+from orbitmesh.chat import ChatHandler, ChatService, RequestValidationError
+from orbitmesh.transport import TransportResponse, invalid_request_response
 
 
 def _parse_request(line: str) -> tuple[str, str]:
     request = json.loads(line)
     if not isinstance(request, dict):
         raise ValueError("request must be a JSON object")
-    session_id = request.get("session_id")
-    message = request.get("message")
-    if not isinstance(session_id, str) or not session_id.strip():
-        raise ValueError("session_id must be a non-empty string")
-    if not isinstance(message, str):
-        raise ValueError("message must be a string")
-    return session_id, message
+    return cast(str, request.get("session_id")), cast(str, request.get("message"))
 
 
 def _write_response(response: TransportResponse, stdout: TextIO) -> None:
@@ -27,27 +23,87 @@ def _write_response(response: TransportResponse, stdout: TextIO) -> None:
     stdout.flush()
 
 
-def run_jsonl(stdin: TextIO, stdout: TextIO, stderr: TextIO) -> int:
+def run_jsonl(
+    stdin: TextIO,
+    stdout: TextIO,
+    stderr: TextIO,
+    service: ChatHandler | None = None,
+) -> int:
     """Serve requests until stdin reaches EOF, preserving per-session counters."""
-    agent = DummyAgent()
+    handler = service or ChatService()
     print("orbitmesh JSONL adapter ready", file=stderr, flush=True)
     for line_number, line in enumerate(stdin, start=1):
         if not line.strip():
             continue
         try:
-            session_id, _message = _parse_request(line)
-            response = agent.reply(session_id)
-        except (json.JSONDecodeError, ValueError, TypeError) as error:
+            session_id, message = _parse_request(line)
+            response = handler.handle(session_id, message)
+        except (json.JSONDecodeError, RequestValidationError, ValueError, TypeError) as error:
             print(f"invalid input: line {line_number}: {error}", file=stderr, flush=True)
             response = invalid_request_response()
         _write_response(response, stdout)
     return 0
 
 
+def _render_interactive(response: TransportResponse, stdout: TextIO) -> None:
+    stdout.write(f"Assistant: {response.response}\n")
+    if response.citations:
+        stdout.write("Sources:\n")
+        for citation in response.citations:
+            stdout.write(f"  - {citation['source_id']} — {citation['locator']}\n")
+    stdout.flush()
+
+
+def run_interactive(
+    stdin: TextIO,
+    stdout: TextIO,
+    stderr: TextIO,
+    service: ChatHandler | None = None,
+    session_id_factory: Callable[[], str] | None = None,
+) -> int:
+    """Run one human-facing session until an exit command or terminal event."""
+    handler = service or ChatService()
+    make_session_id = session_id_factory or (lambda: str(uuid4()))
+    stdout.write("OrbitMesh Support Assistant\n")
+    stdout.write("Type exit or quit to end the session.\n")
+    stdout.flush()
+    try:
+        session_id = make_session_id()
+        if not isinstance(session_id, str) or not session_id.strip():
+            raise ValueError("session ID generation failed")
+        while True:
+            stdout.write("You: ")
+            stdout.flush()
+            line = stdin.readline()
+            if line == "":
+                stdout.write("\n")
+                stdout.flush()
+                return 0
+            message = line.strip()
+            if message.lower() in {"exit", "quit"}:
+                return 0
+            if not message:
+                continue
+            response = handler.handle(session_id, message)
+            _render_interactive(response, stdout)
+    except KeyboardInterrupt:
+        stdout.write("\n")
+        stdout.flush()
+        return 0
+    except Exception:
+        stdout.write("Assistant: Sorry, an internal error occurred.\n")
+        stdout.flush()
+        stderr.write("interactive error: internal failure\n")
+        stderr.flush()
+        return 1
+
+
 def main(arguments: list[str] | None = None) -> int:
     """Run the supported command-line mode."""
     args = sys.argv[1:] if arguments is None else arguments
-    if args != ["--jsonl"]:
-        print("usage: chat.sh --jsonl", file=sys.stderr)
-        return 2
-    return run_jsonl(sys.stdin, sys.stdout, sys.stderr)
+    if not args:
+        return run_interactive(sys.stdin, sys.stdout, sys.stderr)
+    if args == ["--jsonl"]:
+        return run_jsonl(sys.stdin, sys.stdout, sys.stderr)
+    print("usage: chat.sh [--jsonl]", file=sys.stderr)
+    return 2

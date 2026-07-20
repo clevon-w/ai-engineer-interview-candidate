@@ -16,10 +16,17 @@ class TransportResponse:
     citations: list[dict[str, str]]
     action: str
 
-    def as_dict(self) -> dict[str, object]:
-        """Return a JSON-serializable representation."""
+    def __post_init__(self) -> None:
+        """Reject responses that do not satisfy the shared transport contract."""
+        if not isinstance(self.response, str) or not self.response.strip():
+            raise ValueError("response must be a non-empty string")
+        if not isinstance(self.citations, list):
+            raise ValueError("citations must be a list")
         if self.action not in ALLOWED_ACTIONS:
             raise ValueError(f"unsupported action: {self.action}")
+
+    def as_dict(self) -> dict[str, object]:
+        """Return a JSON-serializable representation."""
         return asdict(self)
 
 
