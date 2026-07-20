@@ -14,7 +14,7 @@ allowed_paths:
   - .claude/hooks/reviewer_guard.py
   - .claude/tests/test_guards.py
 verification:
-  - command: python3 -m unittest .claude/tests/test_guards.py
+  - command: python3 .claude/tests/test_guards.py
     expected_exit: 0
 ---
 
@@ -113,14 +113,14 @@ bridge for a value that Claude Code does not include in hook JSON.
 - AC-8: no guard treats a regex over arbitrary shell as a security boundary;
   Bash catalogs default-deny and reject compound/control syntax before any
   command-specific allow.
-- AC-9: `python3 -m unittest .claude/tests/test_guards.py` passes twice
+- AC-9: `python3 .claude/tests/test_guards.py` passes twice
   consecutively from the repository root.
 
 # Verification commands
 
 ```bash
-python3 -m unittest .claude/tests/test_guards.py
-python3 -m unittest .claude/tests/test_guards.py
+python3 .claude/tests/test_guards.py
+python3 .claude/tests/test_guards.py
 ```
 
 # Constraints
