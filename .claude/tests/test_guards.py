@@ -39,6 +39,8 @@ def init_repo(base: Path) -> tuple[Path, str]:
         "docs/decisions.md": "# decisions\n",
         "README.md": "# readme\n",
         ".env.example": "OPENROUTER_API_KEY=\n",
+        "#": "literal shell-comment path\n",
+        "~": "literal shell-home path\n",
     }
     for name, content in files.items():
         (repo / name).write_text(content, encoding="utf-8")
@@ -194,6 +196,7 @@ class CoordinatorGuardTests(RepoCase):
             "git diff --no-index .env.local /dev/null", "git diff --output=corpus/guide.md",
             "git diff -- ':(top).env.local'", "git commit -m review --amend",
             "git diff $'--output=corpus/guide.md' --stat", "git diff {--output=corpus/guide.md,src/app.py}",
+            "ruff format # --check --no-cache src", "git diff ~ --stat",
         ):
             with self.subTest(command=command):
                 self.assert_denied(self.call("Bash", command=command), "catalog")
@@ -281,6 +284,7 @@ class ImplementerGuardTests(RepoCase):
             "bash -c 'git status'", "git status && whoami", "pytest > result.txt",
             "git diff --output=corpus/guide.md", "git diff --no-index .env.local /dev/null",
             "git diff $'--output=corpus/guide.md' --stat", "git diff {--output=.env.local,src/app.py}",
+            "ruff format # --check --no-cache src", "ruff check --no-cache ~",
         )
         for command in commands:
             with self.subTest(command=command):
@@ -347,6 +351,7 @@ class ReviewerGuardTests(RepoCase):
             "bash -c 'git status'", "git status | cat", "pytest > result.txt", "ruff check --fix src",
             "git diff --output=src/overwritten.py", "git diff --no-index .env.local /dev/null",
             "git diff $'--output=corpus/guide.md' --stat", "git diff {--output=.env.local,src/app.py}",
+            "ruff format # --check --no-cache src", "ruff check --no-cache ~",
             "pytest --junitxml=corpus/guide.md", "pytest evals/*",
             "git diff -- ':(top).env.local'", "mypy --html-report=corpus src", "ruff check --fix-only src",
             "ruff check --cache-dir corpus src", "ruff check --config evals/gold/case.json src",

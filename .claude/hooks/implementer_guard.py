@@ -14,7 +14,7 @@ from typing import NoReturn
 
 TOOLS = {"Read", "Edit", "Write", "NotebookEdit", "Bash", "Agent"}
 WRITE_TOOLS = {"Edit", "Write", "NotebookEdit"}
-SHELL_META = re.compile(r"[\n;&|<>`$(){}]")
+SHELL_META = re.compile(r"[\x00\r\n;&|<>`$(){}#~]")
 GLOB_META = re.compile(r"[*?\[\]]")
 
 

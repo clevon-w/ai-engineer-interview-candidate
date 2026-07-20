@@ -14,7 +14,7 @@ from typing import NoReturn
 
 TOOLS = {"Edit", "Write", "NotebookEdit", "Bash", "Agent"}
 FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
-SHELL_META = re.compile(r"[\n;&|<>`$(){}]")
+SHELL_META = re.compile(r"[\x00\r\n;&|<>`$(){}#~]")
 GLOB_META = re.compile(r"[*?\[\]]")
 
 
