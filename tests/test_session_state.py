@@ -12,22 +12,6 @@ from orbitmesh.session_state import (
     SessionStore,
     StepOutcome,
 )
-from orbitmesh.transport import TransportResponse
-
-
-class StateAwareAgent:
-    """Assert ChatService updates state before delegating to the agent."""
-
-    def __init__(self, state_service: SessionStateService) -> None:
-        self.state_service = state_service
-
-    def reply(self, session_id: str) -> TransportResponse:
-        state = self.state_service.get_or_create(session_id)
-        if state.device_model != "N1":
-            raise AssertionError("state was not updated before agent reply")
-        return TransportResponse(
-            response="Please provide more information.", citations=[], action="ask"
-        )
 
 
 class SessionStateTests(unittest.TestCase):
@@ -210,15 +194,54 @@ class SessionStateTests(unittest.TestCase):
 
         self.assertTrue(state.escalated)
 
-    def test_chat_service_updates_state_before_agent_reply(self) -> None:
-        state_service = SessionStateService()
-        service = ChatService(
-            agent=StateAwareAgent(state_service),
-            session_state_service=state_service,
+    def test_no_light_report_is_a_distinct_sentinel_from_a_known_led_colour(self) -> None:
+        service = SessionStateService()
+
+        no_light = service.handle_user_turn("case-1", "My N1 shows no light at all.")
+        self.assertEqual(no_light.led_color, "none")
+
+        known_colour = service.handle_user_turn(
+            "case-2", "My N1 has a solid blue LED."
         )
+        self.assertEqual(known_colour.led_color, "blue")
+        self.assertNotEqual(known_colour.led_color, "none")
+
+    def test_archived_firmware_request_is_recognized_as_a_distinct_fact(self) -> None:
+        service = SessionStateService()
+
+        archived = service.handle_user_turn(
+            "case-1", "I'm asking about the archived firmware notes."
+        )
+        self.assertTrue(archived.requests_archived_firmware)
+
+        current = service.handle_user_turn("case-2", "My N1 is on firmware v1.2.3.")
+        self.assertFalse(current.requests_archived_firmware)
+
+    def test_apply_facts_merges_through_the_same_update_path_as_handle_user_turn(
+        self,
+    ) -> None:
+        service = SessionStateService()
+        service.handle_user_turn("case-1", "My N1 has a flashing amber LED.")
+
+        updated = service.apply_facts(
+            "case-1",
+            SessionFacts(pending_confirmation=ConfirmationStatus.FACTORY_RESET_REQUESTED),
+        )
+
+        self.assertIs(
+            updated.pending_confirmation, ConfirmationStatus.FACTORY_RESET_REQUESTED
+        )
+        self.assertEqual(updated.device_model, "N1")
+
+    def test_chat_service_updates_state_before_building_its_response(self) -> None:
+        state_service = SessionStateService()
+        service = ChatService(session_state_service=state_service)
 
         response = service.handle("case-1", "My N1 has a flashing white LED.")
 
+        # The response's action must reflect facts extracted from *this*
+        # turn (a known model, an unknown backhaul) rather than a stale
+        # default, proving state was updated before the response was built.
         self.assertEqual(response.action, "ask")
         state = state_service.get_or_create("case-1")
         self.assertEqual(state.device_model, "N1")

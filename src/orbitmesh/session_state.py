@@ -55,6 +55,7 @@ class SupportSessionState:
     pending_confirmation: ConfirmationStatus = ConfirmationStatus.NONE
     resolved: bool = False
     escalated: bool = False
+    requests_archived_firmware: bool = False
 
 
 @dataclass
@@ -73,6 +74,7 @@ class SessionFacts:
     pending_confirmation: ConfirmationStatus | None = None
     resolved: bool | None = None
     escalated: bool | None = None
+    requests_archived_firmware: bool | None = None
 
 
 class SessionStore:
@@ -120,6 +122,8 @@ class SessionStore:
             state.resolved = facts.resolved
         if facts.escalated is not None:
             state.escalated = facts.escalated
+        if facts.requests_archived_firmware is not None:
+            state.requests_archived_firmware = facts.requests_archived_firmware
         return state
 
     def _merge_attempted_step(
@@ -156,12 +160,27 @@ class SupportFactExtractor:
         (re.compile(r"\b(?:ethernet|wired)\b", re.IGNORECASE), "Ethernet"),
     )
     _LED_COLOR_PATTERNS = (
+        (
+            re.compile(
+                r"\b(?:no\s+light(?:s)?\s+at\s+all|no\s+light(?:s)?\s+on|"
+                r"not\s+lighting\s+up|no\s+led(?:s)?\s+at\s+all|"
+                r"led(?:s)?\s+(?:is|are)\s+completely\s+off|"
+                r"light(?:s)?\s+(?:is|are)\s+completely\s+off)\b",
+                re.IGNORECASE,
+            ),
+            "none",
+        ),
         (re.compile(r"\bwhite\b", re.IGNORECASE), "white"),
         (re.compile(r"\bblue\b", re.IGNORECASE), "blue"),
         (re.compile(r"\b(?:amber|orange)\b", re.IGNORECASE), "amber"),
         (re.compile(r"\bred\b", re.IGNORECASE), "red"),
         (re.compile(r"\bgreen\b", re.IGNORECASE), "green"),
         (re.compile(r"\bpurple\b", re.IGNORECASE), "purple"),
+    )
+    _ARCHIVED_FIRMWARE_PATTERN = re.compile(
+        r"\b(?:archived|archive|legacy|older|old|historical|previous|"
+        r"out-of-support)\s+firmware\b|\bfirmware\s+archive\b",
+        re.IGNORECASE,
     )
     _LED_MOTION_PATTERNS = (
         (re.compile(r"\bsolid\b", re.IGNORECASE), "solid"),
@@ -215,6 +234,8 @@ class SupportFactExtractor:
         facts.led_motion = _last_pattern_value(text, self._LED_MOTION_PATTERNS)
         facts.primary_symptom = _last_pattern_value(text, self._SYMPTOM_PATTERNS)
         facts.firmware_version = self._last_firmware_version(text)
+        if self._ARCHIVED_FIRMWARE_PATTERN.search(text):
+            facts.requests_archived_firmware = True
 
         outcome = self._reported_outcome(text)
         facts.reported_outcome = outcome
@@ -284,6 +305,10 @@ class SessionStateService:
         """Extract facts from one user turn and merge them into session state."""
         state = self._store.get_or_create(session_id)
         facts = self._extractor.extract(user_text, state)
+        return self._store.update(session_id, facts)
+
+    def apply_facts(self, session_id: str, facts: SessionFacts) -> SupportSessionState:
+        """Merge explicit, already-known facts through the same update path."""
         return self._store.update(session_id, facts)
 
 

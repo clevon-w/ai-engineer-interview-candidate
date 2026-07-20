@@ -141,9 +141,14 @@ class JsonlTransportTests(unittest.TestCase):
             self.assertEqual(response["action"], "ask")
             self.assertNotIn("secret", str(response["response"]))
 
-        self.assertIn("turn 1", str(first_a["response"]))
-        self.assertIn("turn 1", str(first_b["response"]))
-        self.assertIn("turn 2", str(second_a["response"]))
+        # None of these turns mention an OrbitMesh model, so the
+        # troubleshooting policy asks the same model-identification question
+        # every time — proving each session's state stays independent (the
+        # follow-up on session-a still has no model on file) without relying
+        # on a specific turn counter.
+        for response in (first_a, first_b, second_a):
+            self.assertIn("N1", str(response["response"]))
+            self.assertIn("R5 Pro", str(response["response"]))
 
         return_code, extra_stdout, stderr = adapter.finish()
         self.assertEqual(return_code, 0)
@@ -167,7 +172,8 @@ class JsonlTransportTests(unittest.TestCase):
             self.assert_response_shape(response)
         for response in (malformed_json, non_object, missing_field):
             self.assertIn("Invalid request", str(response["response"]))
-        self.assertIn("turn 1", str(valid["response"]))
+        self.assertEqual(valid["action"], "ask")
+        self.assertEqual(valid["citations"], [])
 
         return_code, extra_stdout, stderr = adapter.finish()
         self.assertEqual(return_code, 0)
