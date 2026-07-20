@@ -3,6 +3,46 @@
 Newest first. Each: context → decision → consequences. Remaining application-stack ADRs (embedding + chat models, chunking) are added
 in Phase 2 from the Plan agent's output.
 
+## ADR-008 — P6 LLM client: model, timeout/retry policy, offline-by-default
+**Context:** `P6` wires a real LLM call into the response path
+(`src/orbitmesh/llm.py`, `src/orbitmesh/generation.py`) to phrase one
+policy-selected step from retrieved evidence. R-20 and `.claude/rules/
+application.md` ("Offline by default") require `make test`/`make eval`/CI to
+make no paid API call and need no real key, while `make chat` /
+`./scripts/chat.sh` (the live path) should use a real OpenRouter model when a
+key is available.
+**Decision:**
+- **Default model:** `openai/gpt-4o-mini` (`orbitmesh.cli.DEFAULT_OPENROUTER_MODEL`)
+  — inexpensive and broadly available on OpenRouter, appropriate for a
+  narrow "phrase this one step from this evidence" prompt and the limited
+  development credit budget (README "LLM access"). Only ever used by
+  `OpenRouterClient`, which is only constructed by `orbitmesh.cli`'s real
+  entry point (`main()`), never by `make test`/`make eval`.
+- **Timeout:** 15.0s per HTTP request (`OpenRouterClient.__init__`'s
+  `timeout` default), matching the bounded-timeout precedent already set by
+  `QdrantStore` (`src/orbitmesh/ingestion/store.py`, 10.0s).
+- **Retry policy:** at most one retry (two attempts total), and only for
+  transient failures — a connection-level error/timeout or an HTTP 5xx
+  response. A non-5xx HTTP error (e.g. 401 for a bad key) fails immediately
+  without retrying, since retrying it cannot succeed. Any continued failure
+  raises `LLMError`; the key value is never included in that message.
+- **Offline-by-default rationale:** `FakeLLMClient` (pure, deterministic,
+  derives its reply from the evidence text already in the prompt) is the
+  default everywhere except `orbitmesh.cli.main()`'s real entry point, which
+  only constructs `OpenRouterClient` when `OPENROUTER_API_KEY` is present —
+  and falls back to the placeholder `ChatService()` behavior with one clear
+  stderr diagnostic (never a stack trace) when it is not, so a missing key
+  degrades gracefully instead of crashing `make chat`.
+**Consequences:** `make test`/`make eval`/CI stay fully offline and
+deterministic (verified: no test in `tests/test_llm.py` or
+`tests/test_generation.py` performs a real network call or requires a live
+Qdrant instance). The live path's actual OpenRouter wire behavior is
+exercised only by `python3 scripts/check_contract.py` running against the
+real adapter subprocess with no key present (fallback path) — a genuine,
+credit-consuming OpenRouter round-trip through `OpenRouterClient` remains
+unverified in this session and should be run once, deliberately, before
+final submission if credit budget allows.
+
 ## ADR-007 — Second APP-004 rebase (P5 merged before the ADR-006 rebase landed)
 **Context:** Before the ADR-006 rebase (`packet/APP-004-retrieval-v2` onto
 `59d016f`) could be reviewed and merged, the same concurrent coordinator

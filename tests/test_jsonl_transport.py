@@ -153,7 +153,14 @@ class JsonlTransportTests(unittest.TestCase):
         return_code, extra_stdout, stderr = adapter.finish()
         self.assertEqual(return_code, 0)
         self.assertEqual(extra_stdout, [])
-        self.assertEqual(stderr, "orbitmesh JSONL adapter ready\n")
+        # No OPENROUTER_API_KEY is set for this subprocess (see
+        # AdapterProcess.__init__), so the live LLM/retrieval wiring is
+        # unavailable; P6's cli.py guard reports that once, clearly, to
+        # stderr (never a stack trace) before falling back to the offline
+        # placeholder ChatService that every response below already assumes.
+        self.assertIn("orbitmesh JSONL adapter ready\n", stderr)
+        self.assertIn("OPENROUTER_API_KEY", stderr)
+        self.assertNotIn("Traceback", stderr)
 
     def test_blank_lines_are_ignored_and_each_malformed_line_gets_one_response(self) -> None:
         adapter = self.start_adapter()

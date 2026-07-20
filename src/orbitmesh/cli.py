@@ -8,7 +8,42 @@ from typing import Callable, TextIO, cast
 from uuid import uuid4
 
 from orbitmesh.chat import ChatHandler, ChatService, RequestValidationError
+from orbitmesh.generation import ResponseGenerator
+from orbitmesh.ingestion.store import QdrantStore
+from orbitmesh.llm import LLMError, OpenRouterClient
+from orbitmesh.retrieval import Retriever
 from orbitmesh.transport import TransportResponse, invalid_request_response
+
+
+# Recorded in docs/decisions.md alongside the timeout/retry policy.
+DEFAULT_OPENROUTER_MODEL = "openai/gpt-4o-mini"
+
+
+def _default_chat_service(stderr: TextIO) -> ChatHandler:
+    """Build the live, corpus-grounded `ChatService` for real chat sessions.
+
+    Only used by `main()` (the real `make chat` / `./scripts/chat.sh` entry
+    point) -- never by `run_jsonl`/`run_interactive`'s own defaults, which
+    stay the offline placeholder `ChatService()` so unit tests that call them
+    directly never need a live store or key. If `OPENROUTER_API_KEY` is
+    missing (or the client otherwise cannot be constructed), this prints one
+    clear diagnostic to stderr and falls back to the same offline placeholder
+    behavior rather than crashing with a stack trace.
+    """
+    try:
+        llm_client = OpenRouterClient(model=DEFAULT_OPENROUTER_MODEL)
+    except LLMError as error:
+        print(
+            f"orbitmesh: LLM unavailable ({error}); using placeholder responses "
+            "with no citations. Set OPENROUTER_API_KEY to enable cited guidance.",
+            file=stderr,
+            flush=True,
+        )
+        return ChatService()
+    store = QdrantStore()
+    retriever = Retriever(store)
+    generator = ResponseGenerator(retriever, llm_client)
+    return ChatService(response_generator=generator)
 
 
 def _parse_request(line: str) -> tuple[str, str]:
@@ -102,8 +137,12 @@ def main(arguments: list[str] | None = None) -> int:
     """Run the supported command-line mode."""
     args = sys.argv[1:] if arguments is None else arguments
     if not args:
-        return run_interactive(sys.stdin, sys.stdout, sys.stderr)
+        return run_interactive(
+            sys.stdin, sys.stdout, sys.stderr, service=_default_chat_service(sys.stderr)
+        )
     if args == ["--jsonl"]:
-        return run_jsonl(sys.stdin, sys.stdout, sys.stderr)
+        return run_jsonl(
+            sys.stdin, sys.stdout, sys.stderr, service=_default_chat_service(sys.stderr)
+        )
     print("usage: chat.sh [--jsonl]", file=sys.stderr)
     return 2
