@@ -78,22 +78,43 @@ def tokens(command: object) -> list[str]:
 
 def allowed(parts: list[str]) -> bool:
     if parts[0] == "git" and len(parts) >= 2:
-        if parts[1] in {"status", "diff", "log", "show", "rev-parse", "ls-files", "blame"}:
-            return True
+        sub, args = parts[1], parts[2:]
+        if sub == "status":
+            return all(arg in {"--short", "--branch", "--porcelain", "--porcelain=v1", "--untracked-files=no"} for arg in args)
+        if sub == "diff":
+            safe_flags = {"--stat", "--name-only", "--name-status", "--check", "--cached", "--staged", "--exit-code", "--quiet", "--"}
+            return all(arg in safe_flags or bool(re.fullmatch(r"[0-9a-f]{40}(?:\.{2,3}[0-9a-f]{40})?", arg)) or (not arg.startswith("-") and not Path(arg).name.startswith(".env")) for arg in args)
+        if sub == "log":
+            return all(arg in {"--oneline", "--decorate", "--graph", "--all", "--no-decorate"} or bool(re.fullmatch(r"-n\d+|[0-9a-f]{4,40}", arg)) for arg in args)
+        if sub == "show":
+            return all(arg in {"--stat", "--name-only", "--name-status", "--format=fuller", "--format=oneline"} or bool(FULL_SHA.fullmatch(arg)) for arg in args)
+        if sub == "rev-parse":
+            return args in (["HEAD"], ["--show-toplevel"], ["--git-dir"])
+        if sub == "ls-files":
+            safe_flags = {"--cached", "--modified", "--others", "--exclude-standard", "--stage", "--error-unmatch", "--"}
+            return all(arg in safe_flags or (not arg.startswith("-") and not Path(arg).name.startswith(".env")) for arg in args)
+        if sub == "blame":
+            return len(args) == 1 and not args[0].startswith("-") and not Path(args[0]).name.startswith(".env")
         return parts == ["git", "branch", "--show-current"]
+    if parts in (["python3", ".claude/tests/test_guards.py"], ["python", ".claude/tests/test_guards.py"]):
+        return True
     if parts[:3] in (["python3", "-m", "unittest"], ["python", "-m", "unittest"], ["python3", "-m", "pytest"], ["python", "-m", "pytest"]):
         return "evals/gold" not in " ".join(parts[3:])
     if parts[0] == "pytest":
         return "evals/gold" not in " ".join(parts[1:])
-    if parts[:2] in (["python3", "scripts/check_contract.py"], ["python", "scripts/check_contract.py"]):
+    if parts in (["python3", "scripts/check_contract.py"], ["python", "scripts/check_contract.py"]):
         return True
-    if parts[0] in {"ruff", "mypy"}:
-        return True
+    if parts[:2] == ["ruff", "check"]:
+        return not any(arg == "--fix" or arg.startswith("--output-file") for arg in parts[2:])
+    if parts[:2] == ["ruff", "format"]:
+        return "--check" in parts[2:]
+    if parts[0] == "mypy":
+        return not any(arg.startswith("--junit-xml") for arg in parts[1:])
     if parts[0] == "make" and len(parts) == 2 and parts[1] in {"test", "ingest", "chat"}:
         return True
-    if parts[0] in {"./scripts/chat.sh", "./scripts/ingest.sh"}:
+    if parts == ["./scripts/chat.sh", "--jsonl"] or parts == ["./scripts/ingest.sh"]:
         return True
-    if parts[:4] == ["shasum", "-a", "256", "-c"]:
+    if parts == ["shasum", "-a", "256", "-c", ".claude/checksums/protected.sha256"]:
         return True
     return False
 

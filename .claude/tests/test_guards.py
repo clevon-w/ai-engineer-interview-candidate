@@ -168,7 +168,11 @@ class CoordinatorGuardTests(RepoCase):
         self.assert_allowed(self.call("Bash", command="git merge --abort"))
 
     def test_arbitrary_compound_and_branch_name_merge_denied(self) -> None:
-        for command in ("ls", "git status && whoami", "git merge --no-ff --no-commit packet/P-01", "python3 -c 'print(1)'"):
+        for command in (
+            "ls", "git status && whoami", "git merge --no-ff --no-commit packet/P-01", "python3 -c 'print(1)'",
+            "git diff --no-index .env.local /dev/null", "git diff --output=corpus/guide.md",
+            "git commit -m review --amend",
+        ):
             with self.subTest(command=command):
                 self.assert_denied(self.call("Bash", command=command), "catalog")
 
@@ -221,6 +225,7 @@ class ImplementerGuardTests(RepoCase):
         self.assert_allowed(self.call("Bash", command="git add src/app.py"))
         self.assert_allowed(self.call("Bash", command="git commit -m 'P-90: test'"))
         self.assert_allowed(self.call("Bash", command="python3 -m unittest tests/test_app.py"))
+        self.assert_allowed(self.call("Bash", command="python3 .claude/tests/test_guards.py"))
         self.assert_allowed(self.call("Bash", command="python3 scripts/check_contract.py"))
 
     def test_main_commit_and_mutating_or_external_commands_denied(self) -> None:
@@ -229,10 +234,14 @@ class ImplementerGuardTests(RepoCase):
             "git merge main", "git rebase main", "git push origin HEAD", "git tag v1", "make eval",
             "pip install x", "uv sync", "curl https://example.com", "docker ps", "python3 -c 'print(1)'",
             "bash -c 'git status'", "git status && whoami", "pytest > result.txt",
+            "git diff --output=corpus/guide.md", "git diff --no-index .env.local /dev/null",
         )
         for command in commands:
             with self.subTest(command=command):
                 self.assert_denied(self.call("Bash", command=command))
+
+    def test_file_tools_require_packet_branch_and_linked_worktree(self) -> None:
+        self.assert_denied(self.call("Edit", root=self.repo, file_path="src/new.py"), "packet")
 
     def test_malformed_input_denied(self) -> None:
         self.assert_denied(invoke(self.script, {}, self.worktree, raw="["), "malformed")
@@ -254,6 +263,7 @@ class ReviewerGuardTests(RepoCase):
     def test_exact_detached_sha_and_approved_commands_allowed(self) -> None:
         self.assert_allowed(self.call("Bash", expected=self.base_sha, command="git status --short"))
         self.assert_allowed(self.call("Bash", expected=self.base_sha, command="python3 -m unittest tests/test_app.py"))
+        self.assert_allowed(self.call("Bash", expected=self.base_sha, command="python3 .claude/tests/test_guards.py"))
 
     def test_missing_wrong_sha_and_branch_checkout_denied(self) -> None:
         self.assert_denied(self.call("Bash", command="git status"), "ORBITMESH")
@@ -268,7 +278,8 @@ class ReviewerGuardTests(RepoCase):
         commands = (
             "git add src/app.py", "git commit -m bad", "git switch main", "git merge main", "git push origin HEAD",
             "pip install x", "curl https://example.com", "docker ps", "python3 -c 'print(1)'",
-            "bash -c 'git status'", "git status | cat", "pytest > result.txt",
+            "bash -c 'git status'", "git status | cat", "pytest > result.txt", "ruff check --fix src",
+            "git diff --output=src/overwritten.py", "git diff --no-index .env.local /dev/null",
         )
         for command in commands:
             with self.subTest(command=command):

@@ -68,13 +68,25 @@ def command_tokens(command: object) -> list[str]:
 
 
 def allow_bash(tokens: list[str]) -> bool:
-    if tokens[:2] != ["git", tokens[1] if len(tokens) > 1 else ""]:
-        return False
-    if len(tokens) < 2:
+    if len(tokens) < 2 or tokens[0] != "git":
         return False
     sub = tokens[1]
-    if sub in {"status", "diff", "log", "show", "rev-parse", "ls-files"}:
-        return True
+    args = tokens[2:]
+    if sub == "status":
+        return all(arg in {"--short", "--branch", "--porcelain", "--porcelain=v1", "--untracked-files=no"} for arg in args)
+    if sub == "diff":
+        safe_flags = {"--stat", "--name-only", "--name-status", "--check", "--cached", "--staged", "--exit-code", "--quiet", "--"}
+        return all(arg in safe_flags or bool(re.fullmatch(r"[0-9a-f]{40}(?:\.{2,3}[0-9a-f]{40})?", arg)) or (not arg.startswith("-") and not Path(arg).name.startswith(".env")) for arg in args)
+    if sub == "log":
+        safe_flags = {"--oneline", "--decorate", "--graph", "--all", "--no-decorate"}
+        return all(arg in safe_flags or bool(re.fullmatch(r"-n\d+|[0-9a-f]{4,40}", arg)) for arg in args)
+    if sub == "show":
+        return all(arg in {"--stat", "--name-only", "--name-status", "--format=fuller", "--format=oneline"} or bool(FULL_SHA.fullmatch(arg)) for arg in args)
+    if sub == "rev-parse":
+        return args == ["HEAD"] or args == ["--show-toplevel"] or args == ["--git-dir"] or (len(args) == 2 and args[0] == "--verify" and bool(re.fullmatch(r"[0-9a-f]{40}\^\{commit\}", args[1])))
+    if sub == "ls-files":
+        safe_flags = {"--cached", "--modified", "--others", "--exclude-standard", "--stage", "--error-unmatch", "--"}
+        return all(arg in safe_flags or (not arg.startswith("-") and not Path(arg).name.startswith(".env")) for arg in args)
     if tokens == ["git", "branch", "--show-current"] or tokens == ["git", "worktree", "list", "--porcelain"]:
         return True
     if sub == "merge":
@@ -82,7 +94,7 @@ def allow_bash(tokens: list[str]) -> bool:
     if sub == "add":
         return len(tokens) == 3 and bool(re.fullmatch(r"docs/reviews/P-[A-Z0-9-]+\.md", tokens[2]))
     if sub == "commit":
-        return len(tokens) >= 4 and tokens[2] == "-m" and bool(tokens[3])
+        return len(tokens) == 4 and tokens[2] == "-m" and bool(tokens[3])
     return False
 
 

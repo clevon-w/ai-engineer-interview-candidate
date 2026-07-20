@@ -103,8 +103,23 @@ def forbidden_stage(items: list[str]) -> bool:
 def allowed_command(parts: list[str]) -> bool:
     if parts[0] == "git" and len(parts) >= 2:
         sub = parts[1]
-        if sub in {"status", "diff", "log", "show", "rev-parse", "ls-files", "blame"}:
-            return True
+        args = parts[2:]
+        if sub == "status":
+            return all(arg in {"--short", "--branch", "--porcelain", "--porcelain=v1", "--untracked-files=no"} for arg in args)
+        if sub == "diff":
+            safe_flags = {"--stat", "--name-only", "--name-status", "--check", "--cached", "--staged", "--exit-code", "--quiet", "--"}
+            return all(arg in safe_flags or bool(re.fullmatch(r"[0-9a-f]{40}(?:\.{2,3}[0-9a-f]{40})?", arg)) or (not arg.startswith("-") and not forbidden_stage([arg])) for arg in args)
+        if sub == "log":
+            return all(arg in {"--oneline", "--decorate", "--graph", "--all", "--no-decorate"} or bool(re.fullmatch(r"-n\d+|[0-9a-f]{4,40}", arg)) for arg in args)
+        if sub == "show":
+            return all(arg in {"--stat", "--name-only", "--name-status", "--format=fuller", "--format=oneline"} or bool(re.fullmatch(r"[0-9a-f]{40}", arg)) for arg in args)
+        if sub == "rev-parse":
+            return args in (["HEAD"], ["--show-toplevel"], ["--git-dir"])
+        if sub == "ls-files":
+            safe_flags = {"--cached", "--modified", "--others", "--exclude-standard", "--stage", "--error-unmatch", "--"}
+            return all(arg in safe_flags or (not arg.startswith("-") and not forbidden_stage([arg])) for arg in args)
+        if sub == "blame":
+            return len(args) == 1 and not args[0].startswith("-") and not forbidden_stage(args)
         if sub == "branch" and parts == ["git", "branch", "--show-current"]:
             return True
         if sub == "add":
@@ -112,19 +127,25 @@ def allowed_command(parts: list[str]) -> bool:
         if sub == "commit":
             return len(parts) >= 4 and parts[2] == "-m" and "--no-verify" not in parts
         return False
+    if parts in (["python3", ".claude/tests/test_guards.py"], ["python", ".claude/tests/test_guards.py"]):
+        return True
     if parts[:3] in (["python3", "-m", "unittest"], ["python", "-m", "unittest"], ["python3", "-m", "pytest"], ["python", "-m", "pytest"]):
         return not forbidden_runtime(parts[3:])
     if parts[0] == "pytest":
         return not forbidden_runtime(parts[1:])
-    if parts[:2] in (["python3", "scripts/check_contract.py"], ["python", "scripts/check_contract.py"]):
+    if parts in (["python3", "scripts/check_contract.py"], ["python", "scripts/check_contract.py"]):
         return True
-    if parts[0] in {"ruff", "mypy"}:
-        return True
+    if parts[:2] == ["ruff", "check"]:
+        return not any(arg == "--fix" or arg.startswith("--output-file") for arg in parts[2:])
+    if parts[:2] == ["ruff", "format"]:
+        return "--check" in parts[2:]
+    if parts[0] == "mypy":
+        return not any(arg.startswith("--junit-xml") for arg in parts[1:])
     if parts[0] == "make" and len(parts) == 2 and parts[1] in {"test", "ingest", "chat"}:
         return True
-    if parts[0] in {"./scripts/chat.sh", "./scripts/ingest.sh"}:
+    if parts == ["./scripts/chat.sh", "--jsonl"] or parts == ["./scripts/ingest.sh"]:
         return True
-    if parts[:4] == ["shasum", "-a", "256", "-c"]:
+    if parts == ["shasum", "-a", "256", "-c", ".claude/checksums/protected.sha256"]:
         return True
     return False
 
@@ -134,6 +155,7 @@ def main() -> None:
     if tool == "Agent":
         deny("Implementers cannot invoke nested agents.")
     if tool in {"Read", "Edit", "Write", "NotebookEdit"}:
+        implementer_state(root)
         file_path(tool, value, root, cwd)
         return
     implementer_state(root)
