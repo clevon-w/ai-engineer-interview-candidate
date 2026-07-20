@@ -210,6 +210,45 @@ class SessionStateTests(unittest.TestCase):
 
         self.assertTrue(state.escalated)
 
+    def test_no_light_report_is_a_distinct_sentinel_from_a_known_led_colour(self) -> None:
+        service = SessionStateService()
+
+        no_light = service.handle_user_turn("case-1", "My N1 shows no light at all.")
+        self.assertEqual(no_light.led_color, "none")
+
+        known_colour = service.handle_user_turn(
+            "case-2", "My N1 has a solid blue LED."
+        )
+        self.assertEqual(known_colour.led_color, "blue")
+        self.assertNotEqual(known_colour.led_color, "none")
+
+    def test_archived_firmware_request_is_recognized_as_a_distinct_fact(self) -> None:
+        service = SessionStateService()
+
+        archived = service.handle_user_turn(
+            "case-1", "I'm asking about the archived firmware notes."
+        )
+        self.assertTrue(archived.requests_archived_firmware)
+
+        current = service.handle_user_turn("case-2", "My N1 is on firmware v1.2.3.")
+        self.assertFalse(current.requests_archived_firmware)
+
+    def test_apply_facts_merges_through_the_same_update_path_as_handle_user_turn(
+        self,
+    ) -> None:
+        service = SessionStateService()
+        service.handle_user_turn("case-1", "My N1 has a flashing amber LED.")
+
+        updated = service.apply_facts(
+            "case-1",
+            SessionFacts(pending_confirmation=ConfirmationStatus.FACTORY_RESET_REQUESTED),
+        )
+
+        self.assertIs(
+            updated.pending_confirmation, ConfirmationStatus.FACTORY_RESET_REQUESTED
+        )
+        self.assertEqual(updated.device_model, "N1")
+
     def test_chat_service_updates_state_before_agent_reply(self) -> None:
         state_service = SessionStateService()
         service = ChatService(
