@@ -44,6 +44,8 @@ def context() -> tuple[str, dict, Path, Path]:
         deny("Missing or invalid implementer hook fields.")
     try:
         root, cwd = Path(root_raw).resolve(strict=True), Path(cwd_raw).resolve(strict=True)
+        if not root.is_dir() or not cwd.is_dir():
+            raise ValueError("root and CWD must be directories")
         cwd.relative_to(root)
     except (OSError, RuntimeError, ValueError):
         deny("Invalid implementer project root or CWD.")
@@ -63,12 +65,23 @@ def file_path(tool: str, value: dict, root: Path, cwd: Path) -> str:
     if not isinstance(raw, str) or not raw or "\x00" in raw:
         deny("Missing implementer file path.")
     try:
-        target = (Path(raw) if Path(raw).is_absolute() else cwd / raw).resolve(strict=False)
+        candidate = Path(raw) if Path(raw).is_absolute() else cwd / raw
+        target = candidate.resolve(strict=False)
         rel = target.relative_to(root).as_posix()
     except (OSError, RuntimeError, ValueError):
         deny("Implementer file access must stay inside its worktree.")
     basename = target.name
-    if basename.startswith(".env") and basename != ".env.example":
+    lexical_env = tuple(part for part in candidate.parts if part.startswith(".env"))
+    resolved_env = tuple(part for part in Path(rel).parts if part.startswith(".env"))
+    if lexical_env or resolved_env:
+        readable_example = (
+            tool == "Read"
+            and lexical_env == (".env.example",)
+            and resolved_env == (".env.example",)
+            and candidate.name == target.name == ".env.example"
+        )
+        if readable_example:
+            return rel
         deny("Implementers cannot access secret .env* files.")
     if rel == "evals/gold" or rel.startswith("evals/gold/"):
         deny("Implementers cannot read or modify gold evaluations.")
@@ -92,15 +105,23 @@ def tokens(command: object) -> list[str]:
 
 
 def forbidden_runtime(items: list[str]) -> bool:
-    joined = " ".join(items)
-    return bool(re.search(r"(^|/)(\.env[^/ ]*|evals/gold)(/|$)", joined))
+    for raw in items:
+        normalized = raw.replace("\\", "/")
+        if any(part.startswith(".env") for part in normalized.split("/")):
+            return True
+        if re.search(r"(^|[=/])evals/gold(?:/|$)", normalized):
+            return True
+    return False
 
 
 def forbidden_stage(items: list[str]) -> bool:
-    joined = " ".join(items)
-    return forbidden_runtime(items) or bool(
-        re.search(r"(^|/)(corpus|\.claude)(/|$)|(^|/)scripts/check_contract\.py$", joined)
-    )
+    if forbidden_runtime(items):
+        return True
+    for raw in items:
+        normalized = raw.replace("\\", "/")
+        if re.search(r"(^|[=/])(corpus|\.claude)(?:/|$)|(^|[=/])scripts/check_contract\.py$", normalized):
+            return True
+    return False
 
 
 def explicit_stage_paths(root: Path, args: list[str]) -> bool:
@@ -148,6 +169,28 @@ def safe_mypy_args(args: list[str]) -> bool:
     return True
 
 
+def safe_ruff_args(mode: str, args: list[str]) -> bool:
+    allowed_flags = {"--no-cache", "--quiet", "--verbose"}
+    if mode == "check":
+        allowed_flags.add("--no-fix")
+    elif mode == "format":
+        allowed_flags.add("--check")
+    else:
+        return False
+    if "--no-cache" not in args or (mode == "format" and "--check" not in args):
+        return False
+    paths = []
+    for arg in args:
+        if arg.startswith("-"):
+            if arg not in allowed_flags:
+                return False
+        else:
+            if arg.startswith(":") or forbidden_stage([arg]) or GLOB_META.search(arg):
+                return False
+            paths.append(arg)
+    return bool(paths)
+
+
 def allowed_command(parts: list[str], root: Path) -> bool:
     if parts[0] == "git" and len(parts) >= 2:
         sub = parts[1]
@@ -176,7 +219,7 @@ def allowed_command(parts: list[str], root: Path) -> bool:
         if sub == "add":
             return explicit_stage_paths(root, parts[2:])
         if sub == "commit":
-            return len(parts) >= 4 and parts[2] == "-m" and "--no-verify" not in parts
+            return len(parts) == 4 and parts[2] == "-m"
         return False
     if parts in (["python3", ".claude/tests/test_guards.py"], ["python", ".claude/tests/test_guards.py"]):
         return True
@@ -186,10 +229,8 @@ def allowed_command(parts: list[str], root: Path) -> bool:
         return safe_pytest_args(parts[1:])
     if parts in (["python3", "scripts/check_contract.py"], ["python", "scripts/check_contract.py"]):
         return True
-    if parts[:2] == ["ruff", "check"]:
-        return not any(arg.startswith("--fix") or arg.startswith("--output-file") for arg in parts[2:])
-    if parts[:2] == ["ruff", "format"]:
-        return "--check" in parts[2:]
+    if parts[:2] in (["ruff", "check"], ["ruff", "format"]):
+        return safe_ruff_args(parts[1], parts[2:])
     if parts[0] == "mypy":
         return safe_mypy_args(parts[1:])
     if parts[0] == "make" and len(parts) == 2 and parts[1] in {"test", "ingest", "chat"}:

@@ -118,11 +118,15 @@ class ProtectPathsTests(RepoCase):
 
     def test_env_variants_and_nested_env_are_denied(self) -> None:
         (self.repo / "nested").mkdir()
+        (self.repo / ".env.vault").mkdir()
+        (self.repo / ".env.vault" / "secret.txt").write_text("secret\n", encoding="utf-8")
+        (self.repo / ".env.local").symlink_to(self.repo / "src" / "app.py")
         for name in (".env", ".env.local", ".env.production", "nested/.env.secret"):
             with self.subTest(name=name):
                 self.assert_denied(self.call("Read", name), ".env")
         self.assert_allowed(self.call("Read", ".env.example"))
         self.assert_denied(self.call("Edit", ".env.example"), ".env")
+        self.assert_denied(self.call("Read", ".env.vault/secret.txt"), ".env")
 
     def test_nested_cwd_traversal_and_symlink_are_canonicalized(self) -> None:
         nested = self.repo / "src" / "nested"
@@ -137,6 +141,9 @@ class ProtectPathsTests(RepoCase):
         self.assert_denied(self.call("Read", str(outside / "file.txt")), "inside")
         result = invoke(self.script, payload("Read", outside, file_path="file.txt"), self.repo)
         self.assert_denied(result, "cwd")
+        invalid_root = self.repo / "src" / "app.py"
+        result = invoke(self.script, payload("Read", invalid_root, file_path="child"), invalid_root)
+        self.assert_denied(result, "invalid")
 
     def test_missing_nonexistent_leaf_under_existing_parent_is_safe(self) -> None:
         self.assert_allowed(self.call("Write", "src/new.py"))
@@ -227,12 +234,16 @@ class ImplementerGuardTests(RepoCase):
         self.assert_allowed(self.call("Bash", command="python3 -m unittest tests/test_app.py"))
         self.assert_allowed(self.call("Bash", command="python3 .claude/tests/test_guards.py"))
         self.assert_allowed(self.call("Bash", command="python3 scripts/check_contract.py"))
+        self.assert_allowed(self.call("Bash", command="ruff check --no-cache src"))
+        self.assert_allowed(self.call("Bash", command="ruff format --check --no-cache src"))
 
     def test_broad_staging_history_gold_and_globs_denied(self) -> None:
         for command in (
             "git add -u", "git add *", "git add ':(top)corpus/guide.md'", f"git show {self.base_sha}",
             "git diff -- ':(top)evals/gold/case.json'", "pytest evals/*", "pytest --junitxml=corpus/guide.md",
-            "mypy --html-report=corpus src", "ruff check --fix-only src",
+            "mypy --html-report=corpus src", "ruff check --fix-only src", "git commit -m probe -a",
+            "ruff check --cache-dir corpus src", "ruff check --config evals/gold/case.json src",
+            "ruff format --check --cache-dir corpus src",
         ):
             with self.subTest(command=command):
                 self.assert_denied(self.call("Bash", command=command))
@@ -251,6 +262,13 @@ class ImplementerGuardTests(RepoCase):
 
     def test_file_tools_require_packet_branch_and_linked_worktree(self) -> None:
         self.assert_denied(self.call("Edit", root=self.repo, file_path="src/new.py"), "packet")
+
+    def test_secret_alias_and_descendant_reads_denied(self) -> None:
+        (self.worktree / ".env.vault").mkdir()
+        (self.worktree / ".env.vault" / "secret.txt").write_text("secret\n", encoding="utf-8")
+        (self.worktree / ".env.local").symlink_to(self.worktree / "src" / "app.py")
+        self.assert_denied(self.call("Read", file_path=".env.local"), ".env")
+        self.assert_denied(self.call("Read", file_path=".env.vault/secret.txt"), ".env")
 
     def test_malformed_input_denied(self) -> None:
         self.assert_denied(invoke(self.script, {}, self.worktree, raw="["), "malformed")
@@ -273,6 +291,8 @@ class ReviewerGuardTests(RepoCase):
         self.assert_allowed(self.call("Bash", expected=self.base_sha, command="git status --short"))
         self.assert_allowed(self.call("Bash", expected=self.base_sha, command="python3 -m unittest tests/test_app.py"))
         self.assert_allowed(self.call("Bash", expected=self.base_sha, command="python3 .claude/tests/test_guards.py"))
+        self.assert_allowed(self.call("Bash", expected=self.base_sha, command="ruff check --no-cache src"))
+        self.assert_allowed(self.call("Bash", expected=self.base_sha, command="ruff format --check --no-cache src"))
 
     def test_missing_wrong_sha_and_branch_checkout_denied(self) -> None:
         self.assert_denied(self.call("Bash", command="git status"), "ORBITMESH")
@@ -291,6 +311,8 @@ class ReviewerGuardTests(RepoCase):
             "git diff --output=src/overwritten.py", "git diff --no-index .env.local /dev/null",
             "pytest --junitxml=corpus/guide.md", "pytest evals/*",
             "git diff -- ':(top).env.local'", "mypy --html-report=corpus src", "ruff check --fix-only src",
+            "ruff check --cache-dir corpus src", "ruff check --config evals/gold/case.json src",
+            "ruff format --check --cache-dir corpus src",
         )
         for command in commands:
             with self.subTest(command=command):

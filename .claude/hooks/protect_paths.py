@@ -36,13 +36,15 @@ def load_input() -> tuple[dict, str, dict, Path, Path]:
     try:
         root = Path(root_value).resolve(strict=True)
         cwd = Path(cwd_value).resolve(strict=True)
+        if not root.is_dir() or not cwd.is_dir():
+            raise ValueError("root and CWD must be directories")
         cwd.relative_to(root)
     except (OSError, RuntimeError, ValueError):
         deny("Project root or invocation CWD is invalid or outside the project.")
     return data, tool, tool_input, root, cwd
 
 
-def resolve_target(tool: str, tool_input: dict, root: Path, cwd: Path) -> tuple[Path, tuple[str, ...]]:
+def resolve_target(tool: str, tool_input: dict, root: Path, cwd: Path) -> tuple[Path, Path, tuple[str, ...]]:
     key = "notebook_path" if tool == "NotebookEdit" else "file_path"
     raw = tool_input.get(key)
     if not isinstance(raw, str) or not raw or "\x00" in raw:
@@ -53,17 +55,24 @@ def resolve_target(tool: str, tool_input: dict, root: Path, cwd: Path) -> tuple[
         relative = target.relative_to(root)
     except (OSError, RuntimeError, ValueError):
         deny("The tool path cannot be resolved safely inside the project.")
-    return target, relative.parts
+    return candidate, target, relative.parts
+
+
+def env_components(parts: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(part for part in parts if part.startswith(".env"))
 
 
 def main() -> None:
     _, tool, tool_input, root, cwd = load_input()
-    target, parts = resolve_target(tool, tool_input, root, cwd)
+    candidate, target, parts = resolve_target(tool, tool_input, root, cwd)
     is_write = tool in WRITE_TOOLS
-    basename = target.name
+    lexical_env = env_components(candidate.parts)
+    resolved_env = env_components(parts)
 
-    if basename.startswith(".env"):
-        if basename == ".env.example" and not is_write:
+    if lexical_env or resolved_env:
+        lexical_example = lexical_env == (".env.example",) and candidate.name == ".env.example"
+        resolved_example = resolved_env == (".env.example",) and target.name == ".env.example"
+        if lexical_example and resolved_example and not is_write:
             return
         deny("Secret .env* files are not accessible; only .env.example may be read.")
 

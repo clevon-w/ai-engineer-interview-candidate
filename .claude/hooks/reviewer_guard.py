@@ -46,6 +46,8 @@ def context() -> tuple[str, dict, Path]:
         deny("Missing or invalid reviewer hook fields.")
     try:
         root, cwd = Path(root_raw).resolve(strict=True), Path(cwd_raw).resolve(strict=True)
+        if not root.is_dir() or not cwd.is_dir():
+            raise ValueError("root and CWD must be directories")
         cwd.relative_to(root)
     except (OSError, RuntimeError, ValueError):
         deny("Invalid reviewer project root or CWD.")
@@ -108,6 +110,36 @@ def safe_mypy_args(args: list[str]) -> bool:
     return True
 
 
+def forbidden_ruff_path(arg: str) -> bool:
+    normalized = arg.replace("\\", "/")
+    return (
+        any(part.startswith(".env") for part in normalized.split("/"))
+        or bool(re.search(r"(^|[=/])(evals/gold|corpus|\.claude/checksums)(?:/|$)", normalized))
+    )
+
+
+def safe_ruff_args(mode: str, args: list[str]) -> bool:
+    allowed_flags = {"--no-cache", "--quiet", "--verbose"}
+    if mode == "check":
+        allowed_flags.add("--no-fix")
+    elif mode == "format":
+        allowed_flags.add("--check")
+    else:
+        return False
+    if "--no-cache" not in args or (mode == "format" and "--check" not in args):
+        return False
+    paths = []
+    for arg in args:
+        if arg.startswith("-"):
+            if arg not in allowed_flags:
+                return False
+        else:
+            if arg.startswith(":") or forbidden_ruff_path(arg) or GLOB_META.search(arg):
+                return False
+            paths.append(arg)
+    return bool(paths)
+
+
 def allowed(parts: list[str]) -> bool:
     if parts[0] == "git" and len(parts) >= 2:
         sub, args = parts[1], parts[2:]
@@ -136,10 +168,8 @@ def allowed(parts: list[str]) -> bool:
         return safe_pytest_args(parts[1:])
     if parts in (["python3", "scripts/check_contract.py"], ["python", "scripts/check_contract.py"]):
         return True
-    if parts[:2] == ["ruff", "check"]:
-        return not any(arg.startswith("--fix") or arg.startswith("--output-file") for arg in parts[2:])
-    if parts[:2] == ["ruff", "format"]:
-        return "--check" in parts[2:]
+    if parts[:2] in (["ruff", "check"], ["ruff", "format"]):
+        return safe_ruff_args(parts[1], parts[2:])
     if parts[0] == "mypy":
         return safe_mypy_args(parts[1:])
     if parts[0] == "make" and len(parts) == 2 and parts[1] in {"test", "ingest", "chat"}:
