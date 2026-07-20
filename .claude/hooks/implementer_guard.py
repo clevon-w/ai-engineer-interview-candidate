@@ -240,9 +240,9 @@ def allowed_command(parts: list[str], root: Path) -> bool:
             return all(arg in {"--short", "--branch", "--porcelain", "--porcelain=v1", "--untracked-files=no"} for arg in args)
         if sub == "diff":
             safe_flags = {"--stat", "--name-only", "--name-status", "--check", "--cached", "--staged", "--exit-code", "--quiet", "--"}
-            valid = all(arg in safe_flags or (not arg.startswith(("-", ":")) and not forbidden_stage([arg])) for arg in args)
+            valid = all(arg in safe_flags or (not arg.startswith(("-", ":")) and safe_repo_target(root, arg)) for arg in args)
             content_suppressed = any(arg in {"--stat", "--name-only", "--name-status", "--check", "--quiet"} for arg in args)
-            explicit_paths = "--" in args and any(arg not in safe_flags for arg in args[args.index("--") + 1 :])
+            explicit_paths = "--" in args and any(safe_repo_target(root, arg) for arg in args[args.index("--") + 1 :])
             return valid and (content_suppressed or explicit_paths)
         if sub == "log":
             return all(arg in {"--oneline", "--decorate", "--graph", "--all", "--no-decorate"} or bool(re.fullmatch(r"-n\d+|[0-9a-f]{4,40}", arg)) for arg in args)
@@ -252,9 +252,9 @@ def allowed_command(parts: list[str], root: Path) -> bool:
             return args in (["HEAD"], ["--show-toplevel"], ["--git-dir"])
         if sub == "ls-files":
             safe_flags = {"--cached", "--modified", "--others", "--exclude-standard", "--stage", "--error-unmatch", "--"}
-            return all(arg in safe_flags or (not arg.startswith("-") and not forbidden_stage([arg])) for arg in args)
+            return all(arg in safe_flags or (not arg.startswith(("-", ":")) and safe_repo_target(root, arg)) for arg in args)
         if sub == "blame":
-            return len(args) == 1 and not args[0].startswith("-") and not forbidden_stage(args)
+            return len(args) == 1 and not args[0].startswith(("-", ":")) and safe_repo_target(root, args[0])
         if sub == "branch" and parts == ["git", "branch", "--show-current"]:
             return True
         if sub == "add":

@@ -273,6 +273,8 @@ class ImplementerGuardTests(RepoCase):
             "ruff check --cache-dir corpus src", "ruff check --config evals/gold/case.json src",
             "ruff format --check --cache-dir corpus src",
             "pytest .", "ruff check --no-cache .", "mypy --no-incremental .",
+            "git blame evals/./gold/case.json", "git diff -- evals/../evals/gold/case.json",
+            "git ls-files evals/./gold/case.json",
         ):
             with self.subTest(command=command):
                 self.assert_denied(self.call("Bash", command=command))
