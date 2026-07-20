@@ -55,9 +55,8 @@ renumbering. The traceability matrix and phase status are at the bottom.
 | H-03 | No secrets readable, printable, or committable | harness design |
 
 ## Phase status
-Phase 0 — harness build. Application not started. Bootstrap harness on branch
-`harness/setup`, pending review + merge to `main`. First application packet
-(P1, JSONL transport) is ready to author once the harness merges.
+Phase 1 — application transport. The bootstrap harness is committed on
+`harness/setup`; `APP-001` is ready for implementation and independent review.
 
 ## Traceability
 Each requirement maps to the packet that delivers it and, once merged, to the
@@ -68,7 +67,7 @@ implementation and ≥1 test/eval artifact. "—" = not yet built.
 | Req | Packet | Implementation artifact(s) | Test / eval artifact(s) | Status |
 |---|---|---|---|---|
 | R-01 | P2 | — | — | pending |
-| R-02 | P1, P4 | — | — | pending |
+| R-02 | APP-001, P4 | — | — | in progress |
 | R-03 | P4 | — | — | pending |
 | R-04 | P3 | — | — | pending |
 | R-05 | P4 | — | — | pending |
@@ -83,11 +82,11 @@ implementation and ≥1 test/eval artifact. "—" = not yet built.
 | R-14 | P5 | — | — | pending |
 | R-15 | P5 | — | — | pending |
 | R-16 | P4, P5 | — | — | pending |
-| R-17 | P1 | — | — | pending |
-| R-18 | P1 | — | — | pending |
-| R-19 | P1 | — | — | pending |
+| R-17 | APP-001 | — | — | in progress |
+| R-18 | APP-001 | — | — | in progress |
+| R-19 | APP-001 | — | — | in progress |
 | R-20 | P1 | — | — | pending |
-| R-21 | P1 | — | — | pending |
+| R-21 | APP-001 | — | — | in progress |
 | R-22 | P6 | — | — | pending |
 | R-23 | P6 | — | — | pending |
 | R-24 | P7 | — | — | pending |
