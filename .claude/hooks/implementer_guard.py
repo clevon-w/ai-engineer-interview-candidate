@@ -1,74 +1,145 @@
 #!/usr/bin/env python3
-"""Agent-scoped PreToolUse guard for the implementer subagent.
-
-Implementers must not touch the harness (.claude/ — includes approval tokens
-and hook scripts) or the gold evaluation cases (evals/gold/ — prevents tuning
-gold answers to the implementation). Registered in the implementer agent
-frontmatter for Edit|Write|NotebookEdit and Bash.
-"""
+"""Fail-closed PreToolUse guard for a packet implementer."""
 
 from __future__ import annotations
 
 import json
 import os
 import re
+import shlex
+import subprocess
 import sys
+from pathlib import Path
+from typing import NoReturn
+
+TOOLS = {"Read", "Edit", "Write", "NotebookEdit", "Bash", "Agent"}
+WRITE_TOOLS = {"Edit", "Write", "NotebookEdit"}
+SHELL_META = re.compile(r"[\n;&|<>`]|\$\(|\$\{")
 
 
-def deny(reason: str) -> None:
-    print(
-        json.dumps(
-            {
-                "hookSpecificOutput": {
-                    "hookEventName": "PreToolUse",
-                    "permissionDecision": "deny",
-                    "permissionDecisionReason": reason,
-                }
-            }
-        )
+def deny(reason: str) -> NoReturn:
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}, separators=(",", ":")))
+    raise SystemExit(0)
+
+
+def git(root: Path, *args: str, check: bool = True) -> str:
+    try:
+        result = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=5, check=check)
+    except (OSError, subprocess.SubprocessError):
+        deny("Cannot validate implementer Git/worktree state.")
+    return result.stdout.strip()
+
+
+def context() -> tuple[str, dict, Path, Path]:
+    try:
+        data = json.load(sys.stdin)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        deny("Malformed hook input.")
+    if not isinstance(data, dict) or data.get("hook_event_name") != "PreToolUse":
+        deny("Expected a PreToolUse hook event.")
+    tool, value, cwd_raw = data.get("tool_name"), data.get("tool_input"), data.get("cwd")
+    root_raw = os.environ.get("CLAUDE_PROJECT_DIR")
+    if tool not in TOOLS or not isinstance(value, dict) or not isinstance(cwd_raw, str) or not root_raw:
+        deny("Missing or invalid implementer hook fields.")
+    try:
+        root, cwd = Path(root_raw).resolve(strict=True), Path(cwd_raw).resolve(strict=True)
+        cwd.relative_to(root)
+    except (OSError, RuntimeError, ValueError):
+        deny("Invalid implementer project root or CWD.")
+    return tool, value, root, cwd
+
+
+def implementer_state(root: Path) -> None:
+    branch = git(root, "branch", "--show-current")
+    git_dir = Path(git(root, "rev-parse", "--git-dir")).resolve(strict=False).as_posix()
+    if not branch.startswith("packet/P-") or "/worktrees/" not in git_dir:
+        deny("Implementers must run on a packet/P-* branch in a linked worktree.")
+
+
+def file_path(tool: str, value: dict, root: Path, cwd: Path) -> str:
+    key = "notebook_path" if tool == "NotebookEdit" else "file_path"
+    raw = value.get(key)
+    if not isinstance(raw, str) or not raw or "\x00" in raw:
+        deny("Missing implementer file path.")
+    try:
+        target = (Path(raw) if Path(raw).is_absolute() else cwd / raw).resolve(strict=False)
+        rel = target.relative_to(root).as_posix()
+    except (OSError, RuntimeError, ValueError):
+        deny("Implementer file access must stay inside its worktree.")
+    basename = target.name
+    if basename.startswith(".env") and basename != ".env.example":
+        deny("Implementers cannot access secret .env* files.")
+    if rel == "evals/gold" or rel.startswith("evals/gold/"):
+        deny("Implementers cannot read or modify gold evaluations.")
+    if tool in WRITE_TOOLS and (rel == ".claude" or rel.startswith(".claude/") or rel == "scripts/check_contract.py" or rel == "corpus" or rel.startswith("corpus/") or basename.startswith(".env")):
+        deny("Implementers cannot modify harness, protected, or secret paths.")
+    return rel
+
+
+def tokens(command: object) -> list[str]:
+    if not isinstance(command, str) or not command.strip() or SHELL_META.search(command):
+        deny("Implementer Bash accepts one catalogued command without shell control syntax.")
+    try:
+        parsed = shlex.split(command)
+    except ValueError:
+        deny("Implementer command cannot be parsed safely.")
+    if not parsed:
+        deny("Implementer command is empty.")
+    return parsed
+
+
+def forbidden_runtime(items: list[str]) -> bool:
+    joined = " ".join(items)
+    return bool(re.search(r"(^|/)(\.env[^/ ]*|evals/gold)(/|$)", joined))
+
+
+def forbidden_stage(items: list[str]) -> bool:
+    joined = " ".join(items)
+    return forbidden_runtime(items) or bool(
+        re.search(r"(^|/)(corpus|\.claude)(/|$)|(^|/)scripts/check_contract\.py$", joined)
     )
-    sys.exit(0)
 
 
-FORBIDDEN = (
-    (".claude", "Implementers may not touch .claude/ (harness, approval tokens, hooks)."),
-    (
-        "evals/gold",
-        "Implementers may not read or modify evals/gold/ — gold cases stay independent of the "
-        "implementation. The runner may load them at runtime (e.g. via make eval).",
-    ),
-)
+def allowed_command(parts: list[str]) -> bool:
+    if parts[0] == "git" and len(parts) >= 2:
+        sub = parts[1]
+        if sub in {"status", "diff", "log", "show", "rev-parse", "ls-files", "blame"}:
+            return True
+        if sub == "branch" and parts == ["git", "branch", "--show-current"]:
+            return True
+        if sub == "add":
+            return len(parts) >= 3 and not any(x in {"-A", "--all", "."} for x in parts[2:]) and not forbidden_stage(parts[2:])
+        if sub == "commit":
+            return len(parts) >= 4 and parts[2] == "-m" and "--no-verify" not in parts
+        return False
+    if parts[:3] in (["python3", "-m", "unittest"], ["python", "-m", "unittest"], ["python3", "-m", "pytest"], ["python", "-m", "pytest"]):
+        return not forbidden_runtime(parts[3:])
+    if parts[0] == "pytest":
+        return not forbidden_runtime(parts[1:])
+    if parts[:2] in (["python3", "scripts/check_contract.py"], ["python", "scripts/check_contract.py"]):
+        return True
+    if parts[0] in {"ruff", "mypy"}:
+        return True
+    if parts[0] == "make" and len(parts) == 2 and parts[1] in {"test", "ingest", "chat"}:
+        return True
+    if parts[0] in {"./scripts/chat.sh", "./scripts/ingest.sh"}:
+        return True
+    if parts[:4] == ["shasum", "-a", "256", "-c"]:
+        return True
+    return False
 
 
 def main() -> None:
-    try:
-        data = json.load(sys.stdin)
-    except json.JSONDecodeError:
-        sys.exit(0)
-    tool_name = data.get("tool_name") or ""
-    tool_input = data.get("tool_input") or {}
-
-    if tool_name == "Bash":
-        command = tool_input.get("command") or ""
-        if re.search(r"\.claude/", command) and not re.search(
-            r"^\s*(cat|ls|head)\s+[^;|&]*\.claude/(skills|rules|agents)/", command
-        ):
-            deny(FORBIDDEN[0][1])
-        if re.search(r"evals/gold", command):
-            deny(FORBIDDEN[1][1])
-        sys.exit(0)
-
-    path = tool_input.get("file_path") or tool_input.get("notebook_path") or ""
-    if not path:
-        sys.exit(0)
-    root = os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd") or os.getcwd()
-    abs_path = path if os.path.isabs(path) else os.path.join(root, path)
-    rel = os.path.relpath(os.path.abspath(abs_path), os.path.abspath(root))
-    rel_posix = rel.replace(os.sep, "/")
-    for prefix, reason in FORBIDDEN:
-        if rel_posix == prefix or rel_posix.startswith(prefix + "/"):
-            deny(reason)
-    sys.exit(0)
+    tool, value, root, cwd = context()
+    if tool == "Agent":
+        deny("Implementers cannot invoke nested agents.")
+    if tool in {"Read", "Edit", "Write", "NotebookEdit"}:
+        file_path(tool, value, root, cwd)
+        return
+    implementer_state(root)
+    parts = tokens(value.get("command"))
+    if forbidden_runtime(parts) or not allowed_command(parts):
+        deny("Implementer command is outside the offline packet command catalog.")
 
 
 if __name__ == "__main__":

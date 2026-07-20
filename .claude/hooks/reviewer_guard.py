@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""Fail-closed PreToolUse guard for an exact-SHA, read-only reviewer."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+from typing import NoReturn
+
+TOOLS = {"Edit", "Write", "NotebookEdit", "Bash", "Agent"}
+FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
+SHELL_META = re.compile(r"[\n;&|<>`]|\$\(|\$\{")
+
+
+def deny(reason: str) -> NoReturn:
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}, separators=(",", ":")))
+    raise SystemExit(0)
+
+
+def git(root: Path, *args: str, check: bool = True) -> tuple[int, str]:
+    try:
+        result = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=5, check=False)
+    except OSError:
+        deny("Cannot inspect reviewer Git state.")
+    if check and result.returncode:
+        deny("Reviewer Git state is unavailable or ambiguous.")
+    return result.returncode, result.stdout.strip()
+
+
+def context() -> tuple[str, dict, Path]:
+    try:
+        data = json.load(sys.stdin)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        deny("Malformed hook input.")
+    if not isinstance(data, dict) or data.get("hook_event_name") != "PreToolUse":
+        deny("Expected a PreToolUse hook event.")
+    tool, value, cwd_raw = data.get("tool_name"), data.get("tool_input"), data.get("cwd")
+    root_raw = os.environ.get("CLAUDE_PROJECT_DIR")
+    if tool not in TOOLS or not isinstance(value, dict) or not isinstance(cwd_raw, str) or not root_raw:
+        deny("Missing or invalid reviewer hook fields.")
+    try:
+        root, cwd = Path(root_raw).resolve(strict=True), Path(cwd_raw).resolve(strict=True)
+        cwd.relative_to(root)
+    except (OSError, RuntimeError, ValueError):
+        deny("Invalid reviewer project root or CWD.")
+    return tool, value, root
+
+
+def exact_detached_state(root: Path) -> None:
+    expected = os.environ.get("ORBITMESH_REVIEW_HEAD_SHA", "")
+    if not FULL_SHA.fullmatch(expected):
+        deny("ORBITMESH_REVIEW_HEAD_SHA must contain the supplied full implementation SHA.")
+    _, head = git(root, "rev-parse", "HEAD")
+    symbolic_rc, _ = git(root, "symbolic-ref", "-q", "HEAD", check=False)
+    if symbolic_rc == 0 or head != expected:
+        deny("Reviewer must be detached at the exact supplied implementation SHA.")
+    _, status = git(root, "status", "--porcelain", "--untracked-files=no")
+    if status:
+        deny("Reviewer worktree has tracked changes; review evidence is invalid.")
+
+
+def tokens(command: object) -> list[str]:
+    if not isinstance(command, str) or not command.strip() or SHELL_META.search(command):
+        deny("Reviewer Bash accepts one catalogued command without shell control syntax.")
+    try:
+        parsed = shlex.split(command)
+    except ValueError:
+        deny("Reviewer command cannot be parsed safely.")
+    if not parsed:
+        deny("Reviewer command is empty.")
+    return parsed
+
+
+def allowed(parts: list[str]) -> bool:
+    if parts[0] == "git" and len(parts) >= 2:
+        if parts[1] in {"status", "diff", "log", "show", "rev-parse", "ls-files", "blame"}:
+            return True
+        return parts == ["git", "branch", "--show-current"]
+    if parts[:3] in (["python3", "-m", "unittest"], ["python", "-m", "unittest"], ["python3", "-m", "pytest"], ["python", "-m", "pytest"]):
+        return "evals/gold" not in " ".join(parts[3:])
+    if parts[0] == "pytest":
+        return "evals/gold" not in " ".join(parts[1:])
+    if parts[:2] in (["python3", "scripts/check_contract.py"], ["python", "scripts/check_contract.py"]):
+        return True
+    if parts[0] in {"ruff", "mypy"}:
+        return True
+    if parts[0] == "make" and len(parts) == 2 and parts[1] in {"test", "ingest", "chat"}:
+        return True
+    if parts[0] in {"./scripts/chat.sh", "./scripts/ingest.sh"}:
+        return True
+    if parts[:4] == ["shasum", "-a", "256", "-c"]:
+        return True
+    return False
+
+
+def main() -> None:
+    tool, value, root = context()
+    if tool in {"Edit", "Write", "NotebookEdit"}:
+        deny("Reviewer is read-only and cannot edit files.")
+    if tool == "Agent":
+        deny("Reviewer cannot invoke agents.")
+    exact_detached_state(root)
+    if not allowed(tokens(value.get("command"))):
+        deny("Reviewer command is outside the read-only verification catalog.")
+
+
+if __name__ == "__main__":
+    main()
